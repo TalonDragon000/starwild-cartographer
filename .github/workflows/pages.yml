@@ -34,7 +34,8 @@ jobs:
           node scripts/validate-bot-skills.mjs
           node scripts/validate-terrain.mjs
           node scripts/validate-explored.mjs
-          node --test scripts/place.test.mjs scripts/skills.test.mjs scripts/terrain.test.mjs scripts/explored.test.mjs scripts/relief.test.mjs
+          node scripts/validate-crafting.mjs
+          node --test scripts/place.test.mjs scripts/skills.test.mjs scripts/terrain.test.mjs scripts/explored.test.mjs scripts/relief.test.mjs scripts/crafting.test.mjs
       - name: Assemble site
         run: |
           mkdir -p _site

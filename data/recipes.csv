@@ -1,0 +1,13 @@
+output_id,output_qty,input_id,input_qty,assumed,source
+iron-plates,1,iron-ore,2,false,user 2026-12-06
+iron-plates,1,wood,1,false,user 2026-12-06
+copper,1,copper-ore,2,false,user 2026-12-06
+copper,1,wood,1,false,user 2026-12-06
+seal,1,fiber,3,false,user 2026-12-06
+glass,1,silica-ore,2,false,user 2026-12-06
+glass,1,wood,1,true,user 2026-12-06 (wood qty assumed 1)
+thruster,1,iron-plates,4,false,user 2026-12-06
+thruster,1,copper,3,false,user 2026-12-06
+thruster,1,seal,2,false,user 2026-12-06
+control-board,1,copper,2,false,user 2026-12-06
+control-board,1,glass,1,false,user 2026-12-06

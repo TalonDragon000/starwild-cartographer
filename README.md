@@ -13,7 +13,7 @@ Six worlds circle the star Varda. This log is where surveys of those worlds accu
 | Path | Holds |
 | --- | --- |
 | `README.md` | This guide, the legend, and how to add an entry. |
-| `data/resources.csv` | Machine-readable resource sightings. One row per sighting. The map does not read this file. |
+| `data/resources.csv` | Machine-readable resource sightings. One row per sighting. The map does not read this file. This is not the item catalog. |
 | `data/locations.geojson` | Map locations. One GeoJSON feature per discovered place. |
 | `data/location-schema.json` | Worlds, compass status, categories, icon shapes, and colors. |
 | `data/terrain.geojson` | Surveyed ground for the topographic view: surfaces, and later ridges, rivers, lakes, and outcrops. |
@@ -25,8 +25,9 @@ Six worlds circle the star Varda. This log is where surveys of those worlds accu
 | `assets/eden/signs/` | Downloadable You Are Here posters for Talon's Public Outpost. |
 | `data/surface-palette.json` | Fill colors for topographic surfaces. This is the only place those colors are set. |
 | `data/hints.json` | Gameplay tips. One object per tip. The hints page reads this file. |
+| `data/items.csv`, `data/recipes.csv`, `data/locations.csv`, `data/ships.csv` | Exports of the Starwild Notes sheet `data_*` tabs. The item calculator reads these files. |
 | `data/bot-skills.json` | Bot skill index: categories and one object per skill. The skills page reads this file. |
-| `index.html`, `hints.html`, `skills.html`, `css/`, `js/` | Static site. The map loads Leaflet from a CDN. `js/place.js` turns a bearing and a distance into a display position. |
+| `index.html`, `hints.html`, `skills.html`, `calculator.html`, `css/`, `js/` | Static site. The map loads Leaflet from a CDN. `js/place.js` turns a bearing and a distance into a display position. `js/crafting.js` totals recipes and prices. |
 | `worlds/` | One Markdown file per known world, plus a template for a world that does not have a file yet. |
 | `logs/` | Travel journal. One Markdown file per day. |
 | `outpost/eden-outpost.md` | Supply crates at the owner's public outpost on Eden. |
@@ -35,11 +36,13 @@ Six worlds circle the star Varda. This log is where surveys of those worlds accu
 | `scripts/validate-bot-skills.mjs` | Checks `data/bot-skills.json` against the skill files. |
 | `scripts/validate-terrain.mjs` | Checks `data/terrain.geojson` and `data/surface-palette.json`. |
 | `scripts/validate-explored.mjs` | Checks `data/explored.geojson`. |
+| `scripts/validate-crafting.mjs` | Checks the calculator CSVs in `data/`. |
 | `scripts/place.test.mjs` | Checks the bearing-to-position math. |
 | `scripts/skills.test.mjs` | Checks skill search, the query string, and that skill Markdown is escaped. |
 | `scripts/terrain.test.mjs` | Checks the topographic grid, contours, and surface colors. |
 | `scripts/explored.test.mjs` | Checks the explored-ground buffer and the fog readout. |
 | `scripts/relief.test.mjs` | Checks the Eden relief plate georeference and the estimated places. |
+| `scripts/crafting.test.mjs` | Checks recipe totals and credit math. |
 | `bot-skills/` | One folder per bot skill. Each folder holds `SKILL.md`. See `bot-skills/README.md`. |
 | `.github/workflows/pages.yml` | Publishes this repository to GitHub Pages. |
 
@@ -62,7 +65,7 @@ python3 -m http.server 8080
 
 Open <http://localhost:8080/>.
 
-The pages load their data with `fetch`, so opening an HTML file directly will not show locations, hints, or skills. The map starts on Eden. Example points stay hidden until **Show examples** is checked. Those examples are on Maren: a stored anchor, a point computed from a bearing, an approximate fix, and one example grass polygon in the topographic view. The grass polygon is drawn only where that ground is also explored. `?demo=1` reveals a hidden example track across it. That track is not a path that was walked. **Estimate (unverified)** draws an Eden relief plate for the Dragon's Lair area. It stays off until that box is checked. `?estimate=1` opens the page with the plate on. Helpful Hints and Bot Skills are linked from the site navigation. Bot Skills is `skills.html`.
+The pages load their data with `fetch`, so opening an HTML file directly will not show locations, hints, skills, or the item calculator. The map starts on Eden. Example points stay hidden until **Show examples** is checked. Those examples are on Maren: a stored anchor, a point computed from a bearing, an approximate fix, and one example grass polygon in the topographic view. The grass polygon is drawn only where that ground is also explored. `?demo=1` reveals a hidden example track across it. That track is not a path that was walked. **Estimate (unverified)** draws an Eden relief plate for the Dragon's Lair area. It stays off until that box is checked. `?estimate=1` opens the page with the plate on. Helpful Hints, Bot Skills, and the Item Calculator are linked from the site navigation. Bot Skills is `skills.html`. The calculator is `calculator.html`.
 
 The map has two views. **Simple** is the default dark survey plot. **Topographic** is the flat field sheet described below. The choice is stored in this browser. A link can force it with `?view=simple` or `?view=topo`.
 
@@ -194,7 +197,8 @@ node scripts/validate-hints.mjs
 node scripts/validate-bot-skills.mjs
 node scripts/validate-terrain.mjs
 node scripts/validate-explored.mjs
-node --test scripts/place.test.mjs scripts/skills.test.mjs scripts/terrain.test.mjs scripts/explored.test.mjs scripts/relief.test.mjs
+node scripts/validate-crafting.mjs
+node --test scripts/place.test.mjs scripts/skills.test.mjs scripts/terrain.test.mjs scripts/explored.test.mjs scripts/relief.test.mjs scripts/crafting.test.mjs
 ```
 
 The same checks run in GitHub Actions.
@@ -316,6 +320,25 @@ A skill is `verified` when the steps have been seen in play, and `draft` while a
 
 The skills page searches the name, description, tags, and body. Filters and sort are kept in the query string. `skills.html#<id>` opens that skill. The format and the steps for adding a skill are in `bot-skills/README.md`.
 
+## Item calculator
+
+`calculator.html` adds up crafted items. Choose an item and a quantity, then add it to My list. Adding an item that is already listed increases its quantity. Remove a row to leave it out. The page shows three results for that list:
+
+1. Direct materials, one step down, summed across the quantities.
+2. Raw materials, with every recipe expanded until only raw materials remain. Each raw material lists the place names from `data/locations.csv`.
+3. Pricing: supply cost (the raw-material value), a suggested retail price, and the profit of that retail over the supply cost. The store sell price stays on each row so it can be compared. An estimated store price is marked (est.) and is included. A total that uses one says that it includes estimates. An unknown price stays `?` and is left out.
+
+Suggested retail is either the supply cost rounded up to the next multiple of 5 CR, or a profit margin. Margin is the profit as a percent of the sale price: price = cost / (1 − margin/100), rounded up to a whole CR. The margin field defaults to 20 and stays between 0 and 95.
+
+`data/*.csv` are exported from the Starwild Notes sheet `data_*` tabs; re-export to update. An empty cell is unknown. Do not type a guessed price into the CSV. Glass uses 1 Wood, and that wood amount is marked assumed. `data/resources.csv` is still the sightings log. It is not this catalog.
+
+```sh
+node scripts/validate-crafting.mjs
+node --test scripts/crafting.test.mjs
+```
+
+A list can be shared in the query string, for example `calculator.html?thruster=1&control-board=2&pricing=round5&margin=20`. `pricing` is `round5` or `margin`.
+
 ## GitHub Pages
 
 `.github/workflows/pages.yml` deploys the repository on each push to `main`. GitHub still needs one setting, once, from a repository admin:
@@ -339,7 +362,7 @@ If the push to `main` happened before that source was selected, open the **Actio
 7. For a bot playbook that was actually learned, add a skill under `bot-skills/` as described in `bot-skills/README.md`.
 8. When the day changes what is known about a world, write that under the matching heading in `worlds/`. Do not put a guess in a section to make it look finished.
 9. When outpost crates change, update the status table in `outpost/eden-outpost.md`.
-10. Run `node scripts/validate-locations.mjs`, `node scripts/validate-hints.mjs`, `node scripts/validate-bot-skills.mjs`, `node scripts/validate-terrain.mjs`, `node scripts/validate-explored.mjs`, and `node --test scripts/place.test.mjs scripts/skills.test.mjs scripts/terrain.test.mjs scripts/explored.test.mjs scripts/relief.test.mjs`.
+10. Run `node scripts/validate-locations.mjs`, `node scripts/validate-hints.mjs`, `node scripts/validate-bot-skills.mjs`, `node scripts/validate-terrain.mjs`, `node scripts/validate-explored.mjs`, `node scripts/validate-crafting.mjs`, and `node --test scripts/place.test.mjs scripts/skills.test.mjs scripts/terrain.test.mjs scripts/explored.test.mjs scripts/relief.test.mjs scripts/crafting.test.mjs`.
 11. Commit with a [Conventional Commit](https://www.conventionalcommits.org/) message, for example `docs: log 2026-11-12 eden survey`.
 
 The bot appends. The owner can edit any file the bot touched.
