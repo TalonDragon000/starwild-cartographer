@@ -1,221 +1,290 @@
-/** Recipe totals and credit math for the item calculator.
+/** Recipe totals, store prices, and suggested retail for the item calculator.
 
-Prices stay null when they were not reported. Callers show that as unknown
-and leave it out of the totals. This module does not fill in a number.
+Figures come from the sheet CSVs in data/. An empty cell is unknown.
+confirmed and calculated prices show as recorded. estimated prices are
+included and labeled. Unknown prices stay out of the totals.
 
-Data shape lives in data/crafting.json. Add a recipe, a price, or a world
-there. The page reads the file. It does not keep its own copy.
+This module does not invent a number for an unknown price.
 */
 
 export const MAX_QTY = 1_000_000;
+export const DEFAULT_MARGIN = 20;
+export const RESERVED_QUERY = new Set(["pricing", "margin"]);
 
-const TOP_KEYS = new Set(["updated", "credits", "notes", "items"]);
-const ITEM_KEYS = new Set([
+const STATUSES = new Set(["confirmed", "calculated", "estimated", "unknown"]);
+const ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const ITEM_HEADERS = [
   "id",
   "name",
-  "kind",
+  "type",
   "tier",
-  "sell",
-  "bulk",
+  "sell_price_cr",
+  "sell_price_status",
+  "bulk_per_unit",
+  "bulk_status",
+  "raw_value_cr",
+  "raw_value_status",
   "locations",
-  "recipe",
-  "notes",
-  "source",
-  "assumed",
-]);
-const ITEM_REQUIRED = [
-  "id",
-  "name",
-  "kind",
-  "tier",
-  "sell",
-  "bulk",
-  "locations",
-  "recipe",
   "notes",
   "source",
 ];
-const KINDS = new Set(["raw", "crafted", "reference"]);
-const ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const RECIPE_HEADERS = ["output_id", "output_qty", "input_id", "input_qty", "assumed", "source"];
+const LOCATION_HEADERS = ["id", "name", "type", "parent_id", "notes", "source"];
+const SHIP_HEADERS = ["id", "name", "bulk", "max_speed_kmh", "fuel", "notes", "source"];
 
-export function catalogErrors(data) {
+export function parseCsv(text) {
+  const source = String(text).replace(/^\uFEFF/, "");
+  const rows = [];
+  let row = [];
+  let field = "";
+  let quoted = false;
+  for (let i = 0; i < source.length; i += 1) {
+    const char = source[i];
+    if (quoted) {
+      if (char === '"') {
+        if (source[i + 1] === '"') {
+          field += '"';
+          i += 1;
+        } else {
+          quoted = false;
+        }
+      } else {
+        field += char;
+      }
+      continue;
+    }
+    if (char === '"') {
+      quoted = true;
+    } else if (char === ",") {
+      row.push(field);
+      field = "";
+    } else if (char === "\n") {
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = "";
+    } else if (char !== "\r") {
+      field += char;
+    }
+  }
+  if (field.length > 0 || row.length > 0) {
+    row.push(field);
+    rows.push(row);
+  }
+  while (rows.length > 0 && rows[rows.length - 1].every((cell) => cell.trim() === "")) rows.pop();
+  if (rows.length === 0) return [];
+  const headers = rows[0].map((header) => header.trim());
+  return rows.slice(1).filter((cells) => cells.some((cell) => cell.trim() !== "")).map((cells) => {
+    const record = {};
+    headers.forEach((header, index) => {
+      record[header] = cells[index] ?? "";
+    });
+    return record;
+  });
+}
+
+export function sheetErrors(sheets) {
   const errors = [];
   const fail = (path, message) => errors.push(`${path}: ${message}`);
-
-  if (data === null || typeof data !== "object" || Array.isArray(data)) {
-    fail("crafting", "must be an object");
+  const items = sheets?.items;
+  const recipes = sheets?.recipes;
+  const locations = sheets?.locations;
+  const ships = sheets?.ships;
+  if (!Array.isArray(items) || !Array.isArray(recipes) || !Array.isArray(locations) || !Array.isArray(ships)) {
+    fail("sheets", "items, recipes, locations, and ships are required");
     return errors;
   }
 
-  for (const key of Object.keys(data)) {
-    if (!TOP_KEYS.has(key)) fail("crafting", `unknown property ${key}`);
-  }
-  for (const key of ["updated", "credits", "notes", "items"]) {
-    if (!Object.prototype.hasOwnProperty.call(data, key)) fail("crafting", `missing ${key}`);
-  }
+  requireHeaders(items, ITEM_HEADERS, "items", fail);
+  requireHeaders(recipes, RECIPE_HEADERS, "recipes", fail);
+  requireHeaders(locations, LOCATION_HEADERS, "locations", fail);
+  requireHeaders(ships, SHIP_HEADERS, "ships", fail);
 
-  if (!isRealDate(data.updated)) fail("crafting.updated", "must be YYYY-MM-DD");
-  if (typeof data.credits !== "string" || data.credits.trim() === "") {
-    fail("crafting.credits", "must be a non-empty string");
-  }
-  if (typeof data.notes !== "string" || data.notes.trim() === "") {
-    fail("crafting.notes", "must be a non-empty string");
-  }
-  if (!Array.isArray(data.items)) {
-    fail("crafting.items", "must be an array");
-    return errors;
-  }
-
-  const byId = new Map();
-  data.items.forEach((item, index) => {
-    const path = `items[${index}]`;
-    if (item === null || typeof item !== "object" || Array.isArray(item)) {
-      fail(path, "must be an object");
-      return;
-    }
-    for (const key of ITEM_REQUIRED) {
-      if (!Object.prototype.hasOwnProperty.call(item, key)) fail(path, `missing ${key}`);
-    }
-    for (const key of Object.keys(item)) {
-      if (!ITEM_KEYS.has(key)) fail(path, `unknown property ${key}`);
-    }
-
-    if (typeof item.id !== "string" || !ID_PATTERN.test(item.id)) {
-      fail(`${path}.id`, "must be lowercase words separated by hyphens");
-    } else if (byId.has(item.id)) {
-      fail(`${path}.id`, `duplicate id ${item.id}`);
-    } else {
-      byId.set(item.id, item);
-    }
-
-    if (typeof item.name !== "string" || item.name.trim() === "") {
-      fail(`${path}.name`, "must be a non-empty string");
-    }
-    if (!KINDS.has(item.kind)) {
-      fail(`${path}.kind`, "must be raw, crafted, or reference");
-    }
-
-    const crafted = item.kind === "crafted";
-    if (crafted) {
-      if (!isPositiveInt(item.tier)) fail(`${path}.tier`, "must be a positive integer for a crafted item");
-    } else if (item.tier !== null) {
-      fail(`${path}.tier`, "must be null unless the item is crafted");
-    }
-
-    if (!isPrice(item.sell)) fail(`${path}.sell`, "must be a non-negative number or null");
-    if (!isPrice(item.bulk)) fail(`${path}.bulk`, "must be a non-negative number or null");
-
-    if (!Array.isArray(item.locations)) {
-      fail(`${path}.locations`, "must be an array of worlds");
-    } else {
-      const seen = new Set();
-      item.locations.forEach((world, worldIndex) => {
-        if (typeof world !== "string" || world.trim() === "") {
-          fail(`${path}.locations[${worldIndex}]`, "must be a non-empty string");
-        } else if (seen.has(world)) {
-          fail(`${path}.locations[${worldIndex}]`, `duplicate world ${world}`);
-        } else {
-          seen.add(world);
-        }
-      });
-    }
-
-    if (crafted) {
-      if (!Array.isArray(item.recipe) || item.recipe.length === 0) {
-        fail(`${path}.recipe`, "must list at least one ingredient");
-      } else {
-        const seen = new Set();
-        item.recipe.forEach((entry, entryIndex) => {
-          const entryPath = `${path}.recipe[${entryIndex}]`;
-          if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
-            fail(entryPath, "must be an object");
-            return;
-          }
-          for (const key of Object.keys(entry)) {
-            if (key !== "id" && key !== "qty") fail(entryPath, `unknown property ${key}`);
-          }
-          if (typeof entry.id !== "string" || !ID_PATTERN.test(entry.id)) {
-            fail(`${entryPath}.id`, "must be an item id");
-          } else if (seen.has(entry.id)) {
-            fail(`${entryPath}.id`, `duplicate ingredient ${entry.id}`);
-          } else {
-            seen.add(entry.id);
-          }
-          if (!isPositiveInt(entry.qty)) {
-            fail(`${entryPath}.qty`, `must be a whole number from 1 to ${MAX_QTY}`);
-          }
-        });
-      }
-    } else if (item.recipe !== null) {
-      fail(`${path}.recipe`, "must be null unless the item is crafted");
-    }
-
-    if (typeof item.notes !== "string" || item.notes.trim() === "") {
-      fail(`${path}.notes`, "must be a non-empty string");
-    }
-    if (typeof item.source !== "string" || item.source.trim() === "") {
-      fail(`${path}.source`, "must be a non-empty string");
-    }
-    if (Object.prototype.hasOwnProperty.call(item, "assumed") && typeof item.assumed !== "boolean") {
-      fail(`${path}.assumed`, "must be true or false");
-    }
-    if (item.assumed === true && (typeof item.notes !== "string" || !/assumed/i.test(item.notes))) {
-      fail(`${path}.notes`, "must say the figure is assumed");
-    }
+  const locationIds = new Set();
+  locations.forEach((row, index) => {
+    const path = `locations[${index}]`;
+    if (!ID_PATTERN.test(cell(row, "id"))) fail(`${path}.id`, "must be lowercase words separated by hyphens");
+    else if (locationIds.has(cell(row, "id"))) fail(`${path}.id`, `duplicate id ${cell(row, "id")}`);
+    else locationIds.add(cell(row, "id"));
+    if (cell(row, "name") === "") fail(`${path}.name`, "must be a non-empty string");
+    const parent = cell(row, "parent_id");
+    if (parent !== "" && !ID_PATTERN.test(parent)) fail(`${path}.parent_id`, "must be a location id or empty");
+  });
+  locations.forEach((row, index) => {
+    const parent = cell(row, "parent_id");
+    if (parent !== "" && !locationIds.has(parent)) fail(`locations[${index}].parent_id`, `unknown location ${parent}`);
   });
 
-  for (const [id, item] of byId) {
-    if (!Array.isArray(item.recipe)) continue;
-    item.recipe.forEach((entry, entryIndex) => {
-      if (!entry || typeof entry.id !== "string" || !byId.has(entry.id)) {
-        fail(`items.${id}.recipe[${entryIndex}]`, `unknown item ${entry?.id}`);
-      }
+  const itemIds = new Map();
+  items.forEach((row, index) => {
+    const path = `items[${index}]`;
+    const id = cell(row, "id");
+    if (!ID_PATTERN.test(id)) fail(`${path}.id`, "must be lowercase words separated by hyphens");
+    else if (itemIds.has(id)) fail(`${path}.id`, `duplicate id ${id}`);
+    else itemIds.set(id, row);
+    if (cell(row, "name") === "") fail(`${path}.name`, "must be a non-empty string");
+    const tier = cell(row, "tier");
+    if (tier !== "" && !/^\d+$/.test(tier)) fail(`${path}.tier`, "must be a whole number or empty");
+    readPriced(cell(row, "sell_price_cr"), cell(row, "sell_price_status"), `${path}.sell_price`, fail);
+    readPriced(cell(row, "bulk_per_unit"), cell(row, "bulk_status"), `${path}.bulk`, fail);
+    readPriced(cell(row, "raw_value_cr"), cell(row, "raw_value_status"), `${path}.raw_value`, fail);
+    splitIds(cell(row, "locations")).forEach((locationId) => {
+      if (!ID_PATTERN.test(locationId)) fail(`${path}.locations`, `bad id ${locationId}`);
+      else if (!locationIds.has(locationId)) fail(`${path}.locations`, `unknown location ${locationId}`);
     });
-  }
+    if (cell(row, "notes") === "") fail(`${path}.notes`, "must be a non-empty string");
+    if (cell(row, "source") === "") fail(`${path}.source`, "must be a non-empty string");
+  });
 
+  const recipeKeys = new Set();
+  recipes.forEach((row, index) => {
+    const path = `recipes[${index}]`;
+    const outputId = cell(row, "output_id");
+    const inputId = cell(row, "input_id");
+    if (!itemIds.has(outputId)) fail(`${path}.output_id`, `unknown item ${outputId}`);
+    if (!itemIds.has(inputId)) fail(`${path}.input_id`, `unknown item ${inputId}`);
+    if (!isPositiveIntText(cell(row, "output_qty"))) fail(`${path}.output_qty`, "must be a positive whole number");
+    if (!isPositiveIntText(cell(row, "input_qty"))) fail(`${path}.input_qty`, "must be a positive whole number");
+    const assumed = cell(row, "assumed").toLowerCase();
+    if (assumed !== "true" && assumed !== "false") fail(`${path}.assumed`, "must be true or false");
+    if (cell(row, "source") === "") fail(`${path}.source`, "must be a non-empty string");
+    const key = `${outputId}:${inputId}`;
+    if (recipeKeys.has(key)) fail(path, `duplicate ingredient ${inputId} for ${outputId}`);
+    recipeKeys.add(key);
+  });
+
+  const shipsSeen = new Set();
+  ships.forEach((row, index) => {
+    const path = `ships[${index}]`;
+    const id = cell(row, "id");
+    if (!ID_PATTERN.test(id)) fail(`${path}.id`, "must be lowercase words separated by hyphens");
+    else if (shipsSeen.has(id)) fail(`${path}.id`, `duplicate id ${id}`);
+    else shipsSeen.add(id);
+    if (cell(row, "name") === "") fail(`${path}.name`, "must be a non-empty string");
+    const bulk = cell(row, "bulk");
+    if (bulk !== "" && !/^\d+(\.\d+)?$/.test(bulk)) fail(`${path}.bulk`, "must be a number or empty");
+    if (cell(row, "notes") === "") fail(`${path}.notes`, "must be a non-empty string");
+    if (cell(row, "source") === "") fail(`${path}.source`, "must be a non-empty string");
+  });
+
+  const recipeByOutput = new Map();
+  for (const row of recipes) {
+    const outputId = cell(row, "output_id");
+    if (!itemIds.has(outputId) || !itemIds.has(cell(row, "input_id"))) continue;
+    if (!recipeByOutput.has(outputId)) recipeByOutput.set(outputId, []);
+    recipeByOutput.get(outputId).push(cell(row, "input_id"));
+  }
   const color = new Map();
-  const reported = new Set();
   function visit(id, trail) {
     const state = color.get(id) ?? 0;
     if (state === 2) return;
     if (state === 1) {
-      const cycle = [...trail, id].join(" -> ");
-      if (!reported.has(cycle)) {
-        reported.add(cycle);
-        fail("items", `recipe cycle: ${cycle}`);
-      }
+      fail("recipes", `recipe cycle: ${[...trail, id].join(" -> ")}`);
       return;
     }
     color.set(id, 1);
-    const item = byId.get(id);
-    if (item && Array.isArray(item.recipe)) {
-      for (const entry of item.recipe) {
-        if (entry && typeof entry.id === "string" && byId.has(entry.id)) visit(entry.id, [...trail, id]);
-      }
+    for (const inputId of recipeByOutput.get(id) ?? []) {
+      if (itemIds.has(inputId)) visit(inputId, [...trail, id]);
     }
     color.set(id, 2);
   }
-  for (const id of byId.keys()) visit(id, []);
+  for (const id of itemIds.keys()) visit(id, []);
 
   return errors;
 }
 
-export function loadCatalog(data) {
-  const errors = catalogErrors(data);
-  if (errors.length > 0) {
-    throw new Error(errors.join("\n"));
+export function loadSheets(sheets) {
+  const errors = sheetErrors(sheets);
+  if (errors.length > 0) throw new Error(errors.join("\n"));
+
+  const locationName = new Map(sheets.locations.map((row) => [cell(row, "id"), cell(row, "name")]));
+  const recipesByOutput = new Map();
+  for (const row of sheets.recipes) {
+    const outputId = cell(row, "output_id");
+    const outputQty = Number(cell(row, "output_qty"));
+    if (!recipesByOutput.has(outputId)) recipesByOutput.set(outputId, []);
+    recipesByOutput.get(outputId).push({
+      id: cell(row, "input_id"),
+      qty: Number(cell(row, "input_qty")) / outputQty,
+      assumed: cell(row, "assumed").toLowerCase() === "true",
+    });
   }
-  const items = data.items.map(toItem);
-  const byId = new Map(items.map((item) => [item.id, item]));
+
+  const items = sheets.items.map((row) => {
+    const id = cell(row, "id");
+    const recipe = recipesByOutput.get(id) ?? null;
+    const tierText = cell(row, "tier");
+    return {
+      id,
+      name: cell(row, "name"),
+      kind: cell(row, "type") || "other",
+      tier: tierText === "" ? null : Number(tierText),
+      sell: readPriced(cell(row, "sell_price_cr"), cell(row, "sell_price_status"), "sell", () => {}),
+      bulk: readPriced(cell(row, "bulk_per_unit"), cell(row, "bulk_status"), "bulk", () => {}),
+      locations: splitIds(cell(row, "locations")).map((locationId) => locationName.get(locationId)),
+      recipe,
+      notes: cell(row, "notes"),
+      source: cell(row, "source"),
+      assumed: Boolean(recipe?.some((entry) => entry.assumed)),
+    };
+  });
+  const ships = sheets.ships.map((row) => ({
+    id: cell(row, "id"),
+    name: cell(row, "name"),
+    bulk: cell(row, "bulk") === "" ? null : Number(cell(row, "bulk")),
+    notes: cell(row, "notes"),
+    source: cell(row, "source"),
+  }));
   return {
-    credits: data.credits.trim(),
+    credits: "CR",
     items,
-    byId,
+    byId: new Map(items.map((item) => [item.id, item])),
+    ships,
   };
 }
 
 export function craftedItems(catalog) {
-  return catalog.items.filter((item) => item.kind === "crafted");
+  return catalog.items.filter((item) => item.recipe && item.recipe.length > 0);
+}
+
+export function clampMargin(value) {
+  const number = typeof value === "number" ? value : Number(String(value ?? "").trim());
+  if (!Number.isFinite(number)) return null;
+  return Math.min(95, Math.max(0, number));
+}
+
+export function suggestRetail(cost, mode, marginPercent = DEFAULT_MARGIN) {
+  if (typeof cost !== "number" || !Number.isFinite(cost) || cost < 0) return null;
+  if (mode === "round5") return Math.ceil(cost / 5) * 5;
+  if (mode !== "margin") return null;
+  const margin = clampMargin(marginPercent);
+  if (margin == null) return null;
+  return ceilWhole(cost / (1 - margin / 100));
+}
+
+export function applyPricing(quote, mode, marginPercent = DEFAULT_MARGIN) {
+  const margin = clampMargin(marginPercent) ?? DEFAULT_MARGIN;
+  const lines = quote.lines.map((line) => {
+    const unit = line.unitSupply;
+    if (!unit || unit.status === "unknown" || unit.amount == null || unit.complete === false) {
+      return { ...line, retail: unknownPrice(), profit: unknownPrice() };
+    }
+    const unitRetail = suggestRetail(unit.amount, mode, margin);
+    const amount = unitRetail * line.qty;
+    const status = unit.status === "estimated" ? "estimated" : "calculated";
+    const retail = { amount, status, complete: true };
+    const profit = { amount: amount - line.supply.amount, status, complete: true };
+    return { ...line, retail, profit };
+  });
+  return {
+    mode,
+    margin,
+    supply: quote.pricing.supply,
+    store: quote.pricing.store,
+    retail: sumPrices(lines.map((line) => line.retail)),
+    profit: sumPrices(lines.map((line) => line.profit)),
+    lines,
+  };
 }
 
 export function upsertQuantity(entries, id, qty) {
@@ -258,27 +327,22 @@ export function calculate(catalog, selections) {
     if (!item) throw new Error(`Unknown item ${id}`);
     chosen.push({ item, qty });
   }
-
   if (chosen.length === 0) return emptyResult(catalog);
 
   const lines = chosen.map(({ item, qty }) => lineFor(catalog, item, qty));
-  const direct = sumParts(
-    catalog,
-    lines.flatMap((line) => line.direct.map((part) => ({ id: part.id, qty: part.qty }))),
-  );
-  const raw = sumParts(
-    catalog,
-    lines.flatMap((line) => line.raw.map((part) => ({ id: part.id, qty: part.qty }))),
-  );
+  const direct = sumParts(catalog, lines.flatMap((line) => line.direct.map((part) => ({ id: part.id, qty: part.qty }))));
+  const raw = sumParts(catalog, lines.flatMap((line) => line.raw.map((part) => ({ id: part.id, qty: part.qty }))));
   const used = usedItems(catalog, lines.map((line) => line.id));
-
   return {
     empty: false,
     credits: catalog.credits,
     lines,
     direct,
     raw,
-    pricing: priceReport(lines, raw),
+    pricing: {
+      supply: priceOf(raw),
+      store: sumPrices(lines.map((line) => ({ price: line.store, id: line.id, name: line.name }))),
+    },
     bulk: bulkReport(catalog, lines),
     assumptions: used
       .filter((item) => item.assumed)
@@ -288,17 +352,14 @@ export function calculate(catalog, selections) {
 }
 
 function emptyResult(catalog) {
+  const unknown = unknownPrice();
   return {
     empty: true,
     credits: catalog.credits,
     lines: [],
     direct: [],
     raw: [],
-    pricing: {
-      crafted: { amount: null, complete: false, excluded: [] },
-      raw: { amount: null, complete: false, excluded: [] },
-      difference: { amount: null, scope: "unknown", excluded: [] },
-    },
+    pricing: { supply: unknown, store: unknown },
     bulk: bulkReport(catalog, []),
     assumptions: [],
     used: [],
@@ -306,12 +367,13 @@ function emptyResult(catalog) {
 }
 
 function lineFor(catalog, item, qty) {
-  const direct = (item.recipe ?? []).map((ingredient) =>
-    component(catalog, ingredient.id, ingredient.qty * qty),
-  );
+  const direct = (item.recipe ?? []).map((ingredient) => component(catalog, ingredient.id, ingredient.qty * qty));
+  const unitRaw = sumParts(catalog, flattenRaw(catalog, item, 1));
   const raw = sumParts(catalog, flattenRaw(catalog, item, qty));
-  const lineSell = multiplyPrice(item.sell, qty);
-  const rawValue = priceOf(raw);
+  const pricedUnit = priceOf(unitRaw);
+  const unitSupply = pricedUnit.complete ? pricedUnit : unknownPrice();
+  const supply = unitSupply.status === "unknown" ? unknownPrice() : scalePrice(unitSupply, qty);
+  const store = scalePrice(item.sell, qty);
   return {
     id: item.id,
     name: item.name,
@@ -319,15 +381,15 @@ function lineFor(catalog, item, qty) {
     tier: item.tier,
     qty,
     sell: item.sell,
-    lineSell,
+    store,
     bulk: item.bulk,
     notes: item.notes,
     source: item.source,
     assumed: item.assumed,
     direct,
     raw,
-    rawValue,
-    difference: lineSell == null || rawValue == null ? null : lineSell - rawValue,
+    unitSupply,
+    supply,
   };
 }
 
@@ -347,9 +409,7 @@ function flattenRaw(catalog, item, qty, trail = new Set()) {
 
 function sumParts(catalog, parts) {
   const qtyById = new Map();
-  for (const part of parts) {
-    qtyById.set(part.id, (qtyById.get(part.id) ?? 0) + part.qty);
-  }
+  for (const part of parts) qtyById.set(part.id, (qtyById.get(part.id) ?? 0) + part.qty);
   const lines = [];
   for (const item of catalog.items) {
     const qty = qtyById.get(item.id);
@@ -368,7 +428,7 @@ function component(catalog, id, qty) {
     tier: item.tier,
     qty,
     sell: item.sell,
-    lineSell: multiplyPrice(item.sell, qty),
+    lineSell: scalePrice(item.sell, qty),
     bulk: item.bulk,
     locations: item.locations.slice(),
     notes: item.notes,
@@ -377,72 +437,74 @@ function component(catalog, id, qty) {
   };
 }
 
-function priceReport(lines, raw) {
-  const crafted = priceBundle(lines);
-  const rawPrice = priceBundle(raw);
-  const priced = lines.filter((line) => line.difference != null);
-  const excluded = lines.filter((line) => line.difference == null).map(brief);
-  let difference;
-  if (priced.length === 0) {
-    difference = { amount: null, scope: "unknown", excluded };
-  } else if (priced.length === lines.length) {
-    difference = {
-      amount: priced.reduce((sum, line) => sum + line.difference, 0),
-      scope: "full",
-      excluded: [],
-    };
-  } else {
-    difference = {
-      amount: priced.reduce((sum, line) => sum + line.difference, 0),
-      scope: "partial",
-      excluded,
-    };
-  }
-  return { crafted, raw: rawPrice, difference };
+function priceOf(lines) {
+  if (lines.length === 0) return unknownPrice();
+  return sumPrices(lines.map((line) => ({
+    price: scalePrice(line.sell, line.qty),
+    id: line.id,
+    name: line.name,
+  })));
 }
 
-function priceBundle(lines) {
-  let known = 0;
-  let amount = 0;
+function sumPrices(entries) {
+  const known = [];
   const excluded = [];
-  for (const line of lines) {
-    if (line.sell == null) excluded.push(brief(line));
-    else {
-      known += 1;
-      amount += line.sell * line.qty;
+  let unknown = 0;
+  for (const entry of entries) {
+    const price = entry && Object.prototype.hasOwnProperty.call(entry, "price") ? entry.price : entry;
+    if (!price || price.status === "unknown" || price.amount == null) {
+      unknown += 1;
+      if (entry?.id) excluded.push({ id: entry.id, name: entry.name });
+    } else {
+      known.push(price);
     }
   }
+  if (known.length === 0) return { ...unknownPrice(), excluded };
   return {
-    amount: known > 0 ? amount : null,
-    complete: lines.length > 0 && excluded.length === 0,
+    amount: known.reduce((sum, price) => sum + price.amount, 0),
+    status: known.some((price) => price.status === "estimated")
+      ? "estimated"
+      : known.length > 1 || known.some((price) => price.status === "calculated")
+        ? "calculated"
+        : "confirmed",
+    complete: unknown === 0,
     excluded,
   };
 }
 
-function priceOf(lines) {
-  if (lines.length === 0) return null;
-  if (lines.some((line) => line.sell == null)) return null;
-  return lines.reduce((sum, line) => sum + line.sell * line.qty, 0);
+function scalePrice(price, qty) {
+  if (!price || price.status === "unknown" || price.amount == null) return unknownPrice();
+  return { amount: price.amount * qty, status: price.status, complete: true };
+}
+
+function unknownPrice() {
+  return { amount: null, status: "unknown", complete: false, excluded: [] };
 }
 
 function bulkReport(catalog, lines) {
-  const backpack = catalog.byId.get("backpack");
   const known = catalog.items
-    .filter((item) => item.bulk != null)
-    .map((item) => ({ id: item.id, name: item.name, bulk: item.bulk, notes: item.notes }));
+    .filter((item) => item.bulk.status !== "unknown")
+    .map((item) => ({
+      id: item.id,
+      name: item.name,
+      bulk: item.bulk.amount,
+      status: item.bulk.status,
+      notes: item.notes,
+    }));
+  const ships = (catalog.ships ?? []).filter((ship) => ship.bulk != null);
   let knownLines = 0;
   let amount = 0;
   const excluded = [];
   for (const line of lines) {
-    if (line.bulk == null) excluded.push(brief(line));
+    if (!line.bulk || line.bulk.status === "unknown" || line.bulk.amount == null) excluded.push(brief(line));
     else {
       knownLines += 1;
-      amount += line.bulk * line.qty;
+      amount += line.bulk.amount * line.qty;
     }
   }
   return {
-    backpackBulk: backpack && typeof backpack.bulk === "number" ? backpack.bulk : null,
     known,
+    ships,
     selected: {
       amount: knownLines > 0 ? amount : null,
       complete: lines.length > 0 && excluded.length === 0,
@@ -481,41 +543,45 @@ function brief(line) {
   return { id: line.id, name: line.name };
 }
 
-function toItem(item) {
-  return {
-    id: item.id,
-    name: item.name,
-    kind: item.kind,
-    tier: item.tier,
-    sell: item.sell,
-    bulk: item.bulk,
-    locations: item.locations.slice(),
-    recipe: item.recipe == null ? null : item.recipe.map((entry) => ({ id: entry.id, qty: entry.qty })),
-    notes: item.notes,
-    source: item.source,
-    assumed: item.assumed === true,
-  };
+function requireHeaders(rows, headers, label, fail) {
+  if (rows.length === 0) return;
+  for (const header of headers) {
+    if (!Object.prototype.hasOwnProperty.call(rows[0], header)) fail(label, `missing column ${header}`);
+  }
 }
 
-function multiplyPrice(price, qty) {
-  return price == null ? null : price * qty;
+function readPriced(amountText, statusText, path, fail) {
+  const status = String(statusText ?? "").trim().toLowerCase();
+  const amount = String(amountText ?? "").trim();
+  if (status === "" || status === "unknown") {
+    if (amount !== "") fail(path, "a number needs a status");
+    return { amount: null, status: "unknown", complete: false };
+  }
+  if (!STATUSES.has(status)) {
+    fail(path, "status must be confirmed, calculated, estimated, or unknown");
+    return { amount: null, status: "unknown", complete: false };
+  }
+  if (!/^\d+(\.\d+)?$/.test(amount)) {
+    fail(path, `${status} needs a number`);
+    return { amount: null, status: "unknown", complete: false };
+  }
+  return { amount: Number(amount), status, complete: true };
 }
 
-function isPrice(value) {
-  return value === null || (typeof value === "number" && Number.isFinite(value) && value >= 0);
+function splitIds(value) {
+  return String(value ?? "").split(",").map((part) => part.trim()).filter(Boolean);
 }
 
-function isPositiveInt(value) {
-  return typeof value === "number" && Number.isInteger(value) && value > 0 && value <= MAX_QTY;
+function cell(row, key) {
+  return String(row?.[key] ?? "").trim();
 }
 
-function isRealDate(value) {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const [year, month, day] = value.split("-").map(Number);
-  const parsed = new Date(Date.UTC(year, month - 1, day));
-  return (
-    parsed.getUTCFullYear() === year &&
-    parsed.getUTCMonth() === month - 1 &&
-    parsed.getUTCDate() === day
-  );
+function isPositiveIntText(value) {
+  return /^[1-9]\d*$/.test(value) && Number(value) <= MAX_QTY;
+}
+
+function ceilWhole(value) {
+  const nearest = Math.round(value);
+  if (Math.abs(value - nearest) < 1e-9) return nearest;
+  return Math.ceil(value);
 }

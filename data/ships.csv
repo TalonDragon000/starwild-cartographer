@@ -1,0 +1,7 @@
+id,name,bulk,max_speed_kmh,fuel,notes,source
+scout,Talon's & V3KTR Scout,1200,7560,,About 7560 km/h on AUTO. V3KTR made an owner 2026-11-14. Last known parked on Maren as of 2026-11-16.,user / memory through 2026-11-16
+frontier,Frontier,6000,6120,,Max 6120 km/h. Fuel 19-20% observed 2026-11-16 (max unknown).,user / observed 2026-11-16
+hopper,Talon's Hopper,,7038,,7038 km/h in space. Parking last uncertain (Maren 2026-11-15; Nav 2026-11-16 possibly Eden).,user 2026-12-06
+transport,Talon's Transport,12000,,180,Carries up to 3 rovers. Noted as a new transport 2026-12-06.,user 2026-12-06
+rover,Rover,,,,"HUD CARGO 0/3 (slot-style, not bulk). Left side Drive, right side Ride. WASD drive, Space brake, E horn, Q exit.",user 2026-12-06
+loader,Talon's Loader,,,,"Nav listed on Eden, 3.0 km from Dragons Lair, Unowned as of 2026-11-16. Specs and current status unknown.",observed Nav 2026-11-16

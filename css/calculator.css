@@ -133,6 +133,45 @@
 
 .cell-label { display: none; }
 
+.price-mode {
+  margin: 0 0 0.9rem;
+  padding: 0.75rem 0.85rem 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.price-mode .segmented { max-width: 40rem; }
+
+.margin-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1rem;
+  align-items: center;
+  margin-top: 0.75rem;
+}
+
+.margin-row .field { margin: 0; }
+
+#margin {
+  width: 5.5rem;
+  min-height: 44px;
+  padding: 0.35rem 0.45rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: #07141c;
+  color: var(--text);
+  font: inherit;
+  text-align: center;
+}
+
+.margin-row .hint { margin: 0; }
+
+.each-price {
+  display: block;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
 .price-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

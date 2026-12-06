@@ -1,8 +1,13 @@
 import {
+  DEFAULT_MARGIN,
   MAX_QTY,
+  RESERVED_QUERY,
+  applyPricing,
   calculate,
+  clampMargin,
   craftedItems,
-  loadCatalog,
+  loadSheets,
+  parseCsv,
   parseQuantity,
   upsertQuantity,
 } from "./crafting.js";
@@ -17,10 +22,12 @@ const loadError = document.querySelector("#load-error");
 const results = document.querySelector("#results");
 const directBody = document.querySelector("#direct-body");
 const rawBody = document.querySelector("#raw-body");
-const priceCrafted = document.querySelector("#price-crafted");
-const priceRaw = document.querySelector("#price-raw");
-const priceDifference = document.querySelector("#price-difference");
+const priceSupply = document.querySelector("#price-supply");
+const priceRetail = document.querySelector("#price-retail");
+const priceProfit = document.querySelector("#price-profit");
 const priceNote = document.querySelector("#price-note");
+const priceFoot = document.querySelector("#price-foot");
+const marginInput = document.querySelector("#margin");
 const assumptions = document.querySelector("#detail-assumptions");
 const priceBody = document.querySelector("#price-body");
 const bulkTotal = document.querySelector("#bulk-total");
@@ -32,6 +39,36 @@ const countFormat = new Intl.NumberFormat("en-US");
 
 let catalog = null;
 let list = [];
+let pricingMode = "round5";
+let marginValue = DEFAULT_MARGIN;
+
+document.querySelectorAll('input[name="pricing"]').forEach((input) => {
+  input.addEventListener("change", () => {
+    if (!input.checked) return;
+    pricingMode = input.value;
+    render({ rebuildList: false });
+  });
+});
+marginInput.addEventListener("input", () => {
+  const clamped = clampMargin(marginInput.value);
+  if (clamped == null) {
+    marginInput.setAttribute("aria-invalid", "true");
+    return;
+  }
+  marginInput.removeAttribute("aria-invalid");
+  marginValue = clamped;
+  render({ rebuildList: false });
+});
+marginInput.addEventListener("blur", () => {
+  const clamped = clampMargin(marginInput.value);
+  marginValue = clamped ?? marginValue;
+  marginInput.value = String(marginValue);
+  marginInput.removeAttribute("aria-invalid");
+  render({ rebuildList: false });
+});
+marginInput.addEventListener("wheel", (event) => {
+  if (document.activeElement === marginInput) event.preventDefault();
+}, { passive: false });
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -45,17 +82,32 @@ main();
 
 async function main() {
   try {
-    const response = await fetch("data/crafting.json");
-    if (!response.ok) throw new Error(`data/crafting.json returned ${response.status}`);
-    catalog = loadCatalog(await response.json());
+    const [items, recipes, locations, ships] = await Promise.all([
+      fetchText("data/items.csv"),
+      fetchText("data/recipes.csv"),
+      fetchText("data/locations.csv"),
+      fetchText("data/ships.csv"),
+    ]);
+    catalog = loadSheets({
+      items: parseCsv(items),
+      recipes: parseCsv(recipes),
+      locations: parseCsv(locations),
+      ships: parseCsv(ships),
+    });
     fillSelect();
-    list = listFromUrl();
+    readUrl();
     render({ rebuildList: true });
   } catch (error) {
-    showError("The crafting list could not be loaded. Check data/crafting.json.");
+    showError("The crafting list could not be loaded. Check the CSV files in data/.");
     summary.textContent = "The calculator did not load.";
     console.error(error);
   }
+}
+
+async function fetchText(path) {
+  const response = await fetch(path);
+  if (!response.ok) throw new Error(`${path} returned ${response.status}`);
+  return response.text();
 }
 
 function fillSelect() {
@@ -67,17 +119,26 @@ function fillSelect() {
   }
 }
 
-function listFromUrl() {
+function readUrl() {
   const params = new URLSearchParams(location.search);
+  const mode = params.get("pricing");
+  if (mode === "round5" || mode === "margin") pricingMode = mode;
+  if (params.has("margin")) {
+    const margin = clampMargin(params.get("margin"));
+    if (margin != null) marginValue = margin;
+  }
+  document.querySelector(`input[name="pricing"][value="${pricingMode}"]`).checked = true;
+  marginInput.value = String(marginValue);
   const entries = [];
   for (const [id, value] of params) {
+    if (RESERVED_QUERY.has(id)) continue;
     if (!craftedItems(catalog).some((item) => item.id === id)) continue;
     const qty = parseQuantity(value);
     if (qty == null || qty < 1) continue;
     const updated = upsertQuantity(entries, id, qty);
     entries.splice(0, entries.length, ...updated.entries);
   }
-  return entries;
+  list = entries;
 }
 
 function addFromForm() {
@@ -228,7 +289,6 @@ function render({ rebuildList }) {
   fillTable(rawBody, quote.raw, rawCells);
   fillPricing(quote);
   fillAssumptions(quote);
-  fillItemPrices(quote);
   fillBulk(quote);
   fillSources(quote);
 }
@@ -238,6 +298,8 @@ function writeUrl() {
   for (const entry of list) {
     if (entry.qty > 0) params.set(entry.id, String(entry.qty));
   }
+  params.set("pricing", pricingMode);
+  params.set("margin", String(marginValue));
   const query = params.toString();
   const next = query ? `${location.pathname}?${query}` : location.pathname;
   const current = `${location.pathname}${location.search}`;
@@ -246,26 +308,22 @@ function writeUrl() {
 
 function summaryText(quote) {
   if (quote.empty) return "Your list is empty. Choose an item and a quantity, then add it.";
+  const priced = applyPricing(quote, pricingMode, marginValue);
   const items = quote.lines
     .map((line) => `${countFormat.format(line.qty)} × ${line.name}`)
     .join(", ");
-  const raw = quote.pricing.raw.amount == null
-    ? "Raw value unknown."
-    : `Raw materials ${money(quote.pricing.raw.amount)}${quote.pricing.raw.complete ? "" : ", with unknown prices left out"}.`;
-  const crafted = quote.pricing.crafted.amount == null
-    ? "Crafted sell unknown."
-    : `Crafted sell ${money(quote.pricing.crafted.amount)}${quote.pricing.crafted.complete ? "" : ", with unknown prices left out"}.`;
-  let difference;
-  if (quote.pricing.difference.amount == null) difference = "Difference unknown.";
-  else if (quote.pricing.difference.amount === 0) {
-    difference = quote.pricing.difference.scope === "partial" ? "Priced items break even." : "Breaks even.";
-  } else if (quote.pricing.difference.amount > 0) {
-    difference = `${money(quote.pricing.difference.amount)} profit.`;
-  } else {
-    difference = `${money(Math.abs(quote.pricing.difference.amount))} loss.`;
-  }
+  const supply = priced.supply.amount == null
+    ? "Supply cost unknown."
+    : `Supply cost ${formatPrice(priced.supply)}${priced.supply.complete ? "" : ", with unknown prices left out"}.`;
+  const retail = priced.retail.amount == null
+    ? "Suggested retail unknown."
+    : `Suggested retail ${formatPrice(priced.retail)}.`;
+  const profit = priced.profit.amount == null ? "Profit unknown." : `Profit ${formatPrice(priced.profit)}.`;
+  const store = priced.store.amount == null
+    ? "Store sell unknown."
+    : `Store sell ${formatPrice(priced.store)}${priced.store.status === "estimated" ? ", includes estimates" : ""}.`;
   const assumed = quote.assumptions.length ? ` ${joinNames(quote.assumptions)} uses an assumed figure.` : "";
-  return `${items}. ${raw} ${crafted} ${difference}${assumed}`;
+  return `${items}. ${supply} ${retail} ${profit} ${store}${assumed}`;
 }
 
 function directCells(row) {
@@ -278,36 +336,57 @@ function rawCells(row) {
 }
 
 function fillPricing(quote) {
-  fillMoneyFigure(priceCrafted, quote.pricing.crafted);
-  fillMoneyFigure(priceRaw, quote.pricing.raw);
-  fillDifference(priceDifference, quote.pricing.difference);
-  const note = priceNoteText(quote);
+  const priced = applyPricing(quote, pricingMode, marginValue);
+  fillPriceFigure(priceSupply, priced.supply);
+  fillPriceFigure(priceRetail, priced.retail);
+  fillPriceFigure(priceProfit, priced.profit);
+  const note = priceNoteText(quote, priced);
   priceNote.hidden = note === "";
   priceNote.textContent = note;
+  clear(priceBody);
+  clear(priceFoot);
+  for (const line of priced.lines) {
+    const tr = document.createElement("tr");
+    tr.append(
+      nameCell(line),
+      numCell(line.qty, "Qty"),
+      moneyCell(line.supply, "Supply cost"),
+      moneyCell(line.retail, "Suggested retail"),
+      moneyCell(line.profit, "Profit"),
+      storeCell(line),
+    );
+    priceBody.append(tr);
+  }
+  const total = document.createElement("tr");
+  const label = document.createElement("th");
+  label.scope = "row";
+  label.textContent = "Total";
+  total.append(
+    label,
+    textCell("", "Qty"),
+    moneyCell(priced.supply, "Supply cost"),
+    moneyCell(priced.retail, "Suggested retail"),
+    moneyCell(priced.profit, "Profit"),
+    moneyCell(priced.store, "Store"),
+  );
+  priceFoot.append(total);
 }
 
-function priceNoteText(quote) {
-  const { crafted, raw, difference } = quote.pricing;
+function priceNoteText(quote, priced) {
   const bits = [];
-  if (crafted.excluded.length > 0) {
+  if (priced.store.status === "estimated") bits.push("The store total includes estimated prices");
+  if (priced.supply.status === "estimated") bits.push("The supply cost includes estimated prices");
+  if (!priced.supply.complete && priced.supply.excluded.length > 0) {
     bits.push(
-      `${joinNames(crafted.excluded)} ${are(crafted.excluded)} left out of the crafted sell and the difference because ${crafted.excluded.length === 1 ? "the sell price was not reported" : "the sell prices were not reported"}`,
-    );
-  } else if (difference.scope === "full") {
-    if (difference.amount === 0) bits.push("Crafting and selling returns the same credits as selling the raw materials");
-    else if (difference.amount > 0) bits.push(`Crafting and selling returns ${money(difference.amount)} more than selling the raw materials`);
-    else bits.push(`Selling the raw materials returns ${money(Math.abs(difference.amount))} more than crafting and selling`);
-  } else if (difference.scope === "partial") {
-    bits.push(`The difference counts only priced items. ${joinNames(difference.excluded)} ${are(difference.excluded)} left out`);
-  }
-  if (raw.excluded.length > 0) {
-    bits.push(
-      `${joinNames(raw.excluded)} ${are(raw.excluded)} left out of the raw total because ${raw.excluded.length === 1 ? "the sell price was not reported" : "the sell prices were not reported"}`,
+      `${joinNames(priced.supply.excluded)} ${are(priced.supply.excluded)} left out of the supply cost because ${priced.supply.excluded.length === 1 ? "the price was not reported" : "the prices were not reported"}`,
     );
   }
-  if (quote.assumptions.length > 0) {
-    bits.push(`${joinNames(quote.assumptions)} uses an assumed figure`);
+  if (!priced.store.complete && priced.store.excluded.length > 0) {
+    bits.push(
+      `${joinNames(priced.store.excluded)} ${are(priced.store.excluded)} left out of the store total because ${priced.store.excluded.length === 1 ? "the sell price was not reported" : "the sell prices were not reported"}`,
+    );
   }
+  if (quote.assumptions.length > 0) bits.push(`${joinNames(quote.assumptions)} uses an assumed figure`);
   return bits.length ? `${bits.join(". ")}.` : "";
 }
 
@@ -327,55 +406,19 @@ function fillAssumptions(quote) {
   assumptions.append(list);
 }
 
-function fillItemPrices(quote) {
-  clear(priceBody);
-  for (const line of quote.lines) {
-    const tr = document.createElement("tr");
-    tr.append(
-      nameCell(line),
-      numCell(line.qty, "Quantity"),
-      moneyCell(line.sell, "Sell each"),
-      moneyCell(line.lineSell, "Line sell"),
-      moneyCell(line.rawValue, "Raw value"),
-      differenceCell(line.difference, "Difference"),
-    );
-    priceBody.append(tr);
-  }
-}
-
-function fillMoneyFigure(node, bundle) {
+function fillPriceFigure(node, price) {
   clear(node);
   node.classList.remove("price-unknown", "price-profit", "price-loss", "price-even");
-  if (bundle.amount == null) {
+  const text = formatPrice(price);
+  if (text == null) {
     node.append(unknownNode());
     node.classList.add("price-unknown");
     return;
   }
-  const suffix = bundle.complete ? "" : " (known prices)";
-  node.textContent = `${money(bundle.amount)}${suffix}`;
-}
-
-function fillDifference(node, difference) {
-  clear(node);
-  node.classList.remove("price-unknown", "price-profit", "price-loss", "price-even");
-  if (difference.amount == null) {
-    node.append(unknownNode());
-    node.classList.add("price-unknown");
-    return;
-  }
-  const partial = difference.scope === "partial" ? " (priced items)" : "";
-  if (difference.amount === 0) {
-    node.textContent = `Breaks even${partial}`;
-    node.classList.add("price-even");
-    return;
-  }
-  if (difference.amount > 0) {
-    node.textContent = `${money(difference.amount)} profit${partial}`;
-    node.classList.add("price-profit");
-    return;
-  }
-  node.textContent = `${money(Math.abs(difference.amount))} loss${partial}`;
-  node.classList.add("price-loss");
+  node.textContent = price.complete === false ? `${text} (known prices)` : text;
+  if (price.amount > 0 && node.id === "price-profit") node.classList.add("price-profit");
+  if (price.amount < 0 && node.id === "price-profit") node.classList.add("price-loss");
+  if (price.amount === 0 && node.id === "price-profit") node.classList.add("price-even");
 }
 
 function fillBulk(quote) {
@@ -384,9 +427,7 @@ function fillBulk(quote) {
   const selected = quote.bulk.selected;
   if (selected.complete && selected.amount != null) {
     bulkTotal.textContent = `${countFormat.format(selected.amount)} bulk`;
-    bulkNote.textContent = quote.bulk.backpackBulk == null
-      ? "Every listed item has a recorded bulk."
-      : `Every listed item has a recorded bulk. A backpack holds ${countFormat.format(quote.bulk.backpackBulk)} bulk.`;
+    bulkNote.textContent = "Every listed item has a recorded bulk.";
   } else {
     bulkTotal.append(unknownNode());
     bulkTotal.classList.add("price-unknown");
@@ -397,7 +438,13 @@ function fillBulk(quote) {
   clear(bulkList);
   for (const item of quote.bulk.known) {
     const li = document.createElement("li");
-    li.textContent = `${item.name}: ${countFormat.format(item.bulk)} bulk. ${item.notes}`;
+    const mark = item.status === "estimated" ? " (est.)" : "";
+    li.textContent = `${item.name}: ${countFormat.format(item.bulk)} bulk${mark}. ${item.notes}`;
+    bulkList.append(li);
+  }
+  for (const ship of quote.bulk.ships) {
+    const li = document.createElement("li");
+    li.textContent = `${ship.name}: ${countFormat.format(ship.bulk)} bulk. ${ship.notes}`;
     bulkList.append(li);
   }
 }
@@ -446,20 +493,28 @@ function textCell(value, label) {
   return withLabel(document.createElement("td"), label, value);
 }
 
-function moneyCell(amount, label) {
+function moneyCell(price, label) {
   const cell = document.createElement("td");
   cell.className = "num";
-  return withLabel(cell, label, amount == null ? unknownNode() : money(amount));
+  const text = formatPrice(price);
+  return withLabel(cell, label, text == null ? unknownNode() : text);
 }
 
-function differenceCell(amount, label) {
+function storeCell(line) {
   const cell = document.createElement("td");
-  let value;
-  if (amount == null) value = unknownNode();
-  else if (amount === 0) value = "Breaks even";
-  else if (amount > 0) value = `${money(amount)} profit`;
-  else value = `${money(Math.abs(amount))} loss`;
-  return withLabel(cell, label, value);
+  cell.className = "num";
+  const value = document.createElement("span");
+  value.className = "cell-value";
+  const text = formatPrice(line.store);
+  if (text == null) value.append(unknownNode());
+  else value.append(document.createTextNode(text));
+  if (line.qty > 1 && line.sell && line.sell.amount != null && line.sell.status !== "unknown") {
+    const each = document.createElement("span");
+    each.className = "each-price";
+    each.textContent = `${formatPrice(line.sell)} each`;
+    value.append(each);
+  }
+  return withLabel(cell, "Store", value);
 }
 
 function withLabel(cell, label, value) {
@@ -488,8 +543,10 @@ function unknownNode() {
   return fragment;
 }
 
-function money(amount) {
-  return `${countFormat.format(amount)} ${catalog.credits}`;
+function formatPrice(price) {
+  if (!price || price.amount == null || price.status === "unknown") return null;
+  const suffix = price.status === "estimated" ? " (est.)" : "";
+  return `${countFormat.format(price.amount)} ${catalog.credits}${suffix}`;
 }
 
 function joinNames(items) {

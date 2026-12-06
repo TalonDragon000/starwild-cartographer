@@ -1,0 +1,4 @@
+id,name,type,parent_id,notes,source
+eden,Eden,planet,,"Home world circling Varda. Raw materials currently found here: wood, fiber, pod-panel, iron-ore, silica-ore, copper-ore.",user 2026-12-06
+starfall,Starfall,moving-event,,"Moves planet to planet. Contains hyperlite outcrops and spires. Outcrops: 7 s/HL first hour (hot), then 22 s/HL. Spires deplete more slowly; extractors go on spires (~15 HL/h, no hot speedup). Spire count partly random (16 counted once). At 80% gone a new starfall window opens.",user 2026-12-06
+dragons-rest,Dragon's Rest,base,eden,"User public outpost and Eden 0,0 map anchor (star marker). Formerly Talon's Public Outpost; renamed 2026-11-23.",user 2026-11-23; user 2026-12-06

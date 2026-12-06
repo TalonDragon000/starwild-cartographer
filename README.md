@@ -13,7 +13,7 @@ Six worlds circle the star Varda. This log is where surveys of those worlds accu
 | Path | Holds |
 | --- | --- |
 | `README.md` | This guide, the legend, and how to add an entry. |
-| `data/resources.csv` | Machine-readable resource sightings. One row per sighting. The map does not read this file. |
+| `data/resources.csv` | Machine-readable resource sightings. One row per sighting. The map does not read this file. This is not the item catalog. |
 | `data/locations.geojson` | Map locations. One GeoJSON feature per discovered place. |
 | `data/location-schema.json` | Worlds, compass status, categories, icon shapes, and colors. |
 | `data/terrain.geojson` | Surveyed ground for the topographic view: surfaces, and later ridges, rivers, lakes, and outcrops. |
@@ -25,7 +25,7 @@ Six worlds circle the star Varda. This log is where surveys of those worlds accu
 | `assets/eden/signs/` | Downloadable You Are Here posters for Talon's Public Outpost. |
 | `data/surface-palette.json` | Fill colors for topographic surfaces. This is the only place those colors are set. |
 | `data/hints.json` | Gameplay tips. One object per tip. The hints page reads this file. |
-| `data/crafting.json` | Crafting recipes, sell prices, bulk, and gathering worlds. The item calculator reads this file. |
+| `data/items.csv`, `data/recipes.csv`, `data/locations.csv`, `data/ships.csv` | Exports of the Starwild Notes sheet `data_*` tabs. The item calculator reads these files. |
 | `data/bot-skills.json` | Bot skill index: categories and one object per skill. The skills page reads this file. |
 | `index.html`, `hints.html`, `skills.html`, `calculator.html`, `css/`, `js/` | Static site. The map loads Leaflet from a CDN. `js/place.js` turns a bearing and a distance into a display position. `js/crafting.js` totals recipes and prices. |
 | `worlds/` | One Markdown file per known world, plus a template for a world that does not have a file yet. |
@@ -36,7 +36,7 @@ Six worlds circle the star Varda. This log is where surveys of those worlds accu
 | `scripts/validate-bot-skills.mjs` | Checks `data/bot-skills.json` against the skill files. |
 | `scripts/validate-terrain.mjs` | Checks `data/terrain.geojson` and `data/surface-palette.json`. |
 | `scripts/validate-explored.mjs` | Checks `data/explored.geojson`. |
-| `scripts/validate-crafting.mjs` | Checks `data/crafting.json`. |
+| `scripts/validate-crafting.mjs` | Checks the calculator CSVs in `data/`. |
 | `scripts/place.test.mjs` | Checks the bearing-to-position math. |
 | `scripts/skills.test.mjs` | Checks skill search, the query string, and that skill Markdown is escaped. |
 | `scripts/terrain.test.mjs` | Checks the topographic grid, contours, and surface colors. |
@@ -325,21 +325,19 @@ The skills page searches the name, description, tags, and body. Filters and sort
 `calculator.html` adds up crafted items. Choose an item and a quantity, then add it to My list. Adding an item that is already listed increases its quantity. Remove a row to leave it out. The page shows three results for that list:
 
 1. Direct materials, one step down, summed across the quantities.
-2. Raw materials, with every recipe expanded until only raw materials remain. Each raw material lists the worlds in `locations`.
-3. A credit estimate: the sell value of the crafted items, the value of selling those raw materials, and the difference. A profit means crafting and selling returns more than selling the raw materials. A loss means the raw materials are worth more. Zero breaks even.
+2. Raw materials, with every recipe expanded until only raw materials remain. Each raw material lists the place names from `data/locations.csv`.
+3. Pricing: supply cost (the raw-material value), a suggested retail price, and the profit of that retail over the supply cost. The store sell price stays on each row so it can be compared. An estimated store price is marked (est.) and is included. A total that uses one says that it includes estimates. An unknown price stays `?` and is left out.
 
-`sell` is a number of credits, or `null` when the price was not reported. The page shows `?` for null and leaves that price out of the totals. It does not invent a number. `notes` and `source` on each entry say where the figure came from. Glass uses 1 Wood, and that wood amount is marked assumed in its notes.
+Suggested retail is either the supply cost rounded up to the next multiple of 5 CR, or a profit margin. Margin is the profit as a percent of the sale price: price = cost / (1 − margin/100), rounded up to a whole CR. The margin field defaults to 20 and stays between 0 and 95.
 
-Bulk is recorded only where it was reported. Hyperlite is 3 bulk per unit. A backpack holds 300 bulk. Other bulk values stay `null`, and the page skips them.
-
-To add a material or a recipe, edit `data/crafting.json` only. `kind` is `raw`, `crafted`, or `reference`. A reference entry is a recorded figure, such as bulk, and is not a recipe. `locations` is a list of worlds and can grow. A crafted item needs a `recipe` of `{ "id", "qty" }` pairs. Keep `sell` null until a price is actually known.
+`data/*.csv` are exported from the Starwild Notes sheet `data_*` tabs; re-export to update. An empty cell is unknown. Do not type a guessed price into the CSV. Glass uses 1 Wood, and that wood amount is marked assumed. `data/resources.csv` is still the sightings log. It is not this catalog.
 
 ```sh
 node scripts/validate-crafting.mjs
 node --test scripts/crafting.test.mjs
 ```
 
-A quantity can also be shared in the query string, for example `calculator.html?thruster=1&control-board=2`.
+A list can be shared in the query string, for example `calculator.html?thruster=1&control-board=2&pricing=round5&margin=20`. `pricing` is `round5` or `margin`.
 
 ## GitHub Pages
 
