@@ -25,8 +25,9 @@ Six worlds circle the star Varda. This log is where surveys of those worlds accu
 | `assets/eden/signs/` | Downloadable You Are Here posters for Talon's Public Outpost. |
 | `data/surface-palette.json` | Fill colors for topographic surfaces. This is the only place those colors are set. |
 | `data/hints.json` | Gameplay tips. One object per tip. The hints page reads this file. |
+| `data/crafting.json` | Crafting recipes, sell prices, bulk, and gathering worlds. The item calculator reads this file. |
 | `data/bot-skills.json` | Bot skill index: categories and one object per skill. The skills page reads this file. |
-| `index.html`, `hints.html`, `skills.html`, `css/`, `js/` | Static site. The map loads Leaflet from a CDN. `js/place.js` turns a bearing and a distance into a display position. |
+| `index.html`, `hints.html`, `skills.html`, `calculator.html`, `css/`, `js/` | Static site. The map loads Leaflet from a CDN. `js/place.js` turns a bearing and a distance into a display position. `js/crafting.js` totals recipes and prices. |
 | `worlds/` | One Markdown file per known world, plus a template for a world that does not have a file yet. |
 | `logs/` | Travel journal. One Markdown file per day. |
 | `outpost/eden-outpost.md` | Supply crates at the owner's public outpost on Eden. |
@@ -35,11 +36,13 @@ Six worlds circle the star Varda. This log is where surveys of those worlds accu
 | `scripts/validate-bot-skills.mjs` | Checks `data/bot-skills.json` against the skill files. |
 | `scripts/validate-terrain.mjs` | Checks `data/terrain.geojson` and `data/surface-palette.json`. |
 | `scripts/validate-explored.mjs` | Checks `data/explored.geojson`. |
+| `scripts/validate-crafting.mjs` | Checks `data/crafting.json`. |
 | `scripts/place.test.mjs` | Checks the bearing-to-position math. |
 | `scripts/skills.test.mjs` | Checks skill search, the query string, and that skill Markdown is escaped. |
 | `scripts/terrain.test.mjs` | Checks the topographic grid, contours, and surface colors. |
 | `scripts/explored.test.mjs` | Checks the explored-ground buffer and the fog readout. |
 | `scripts/relief.test.mjs` | Checks the Eden relief plate georeference and the estimated places. |
+| `scripts/crafting.test.mjs` | Checks recipe totals and credit math. |
 | `bot-skills/` | One folder per bot skill. Each folder holds `SKILL.md`. See `bot-skills/README.md`. |
 | `.github/workflows/pages.yml` | Publishes this repository to GitHub Pages. |
 
@@ -62,7 +65,7 @@ python3 -m http.server 8080
 
 Open <http://localhost:8080/>.
 
-The pages load their data with `fetch`, so opening an HTML file directly will not show locations, hints, or skills. The map starts on Eden. Example points stay hidden until **Show examples** is checked. Those examples are on Maren: a stored anchor, a point computed from a bearing, an approximate fix, and one example grass polygon in the topographic view. The grass polygon is drawn only where that ground is also explored. `?demo=1` reveals a hidden example track across it. That track is not a path that was walked. **Estimate (unverified)** draws an Eden relief plate for the Dragon's Lair area. It stays off until that box is checked. `?estimate=1` opens the page with the plate on. Helpful Hints and Bot Skills are linked from the site navigation. Bot Skills is `skills.html`.
+The pages load their data with `fetch`, so opening an HTML file directly will not show locations, hints, skills, or the item calculator. The map starts on Eden. Example points stay hidden until **Show examples** is checked. Those examples are on Maren: a stored anchor, a point computed from a bearing, an approximate fix, and one example grass polygon in the topographic view. The grass polygon is drawn only where that ground is also explored. `?demo=1` reveals a hidden example track across it. That track is not a path that was walked. **Estimate (unverified)** draws an Eden relief plate for the Dragon's Lair area. It stays off until that box is checked. `?estimate=1` opens the page with the plate on. Helpful Hints, Bot Skills, and the Item Calculator are linked from the site navigation. Bot Skills is `skills.html`. The calculator is `calculator.html`.
 
 The map has two views. **Simple** is the default dark survey plot. **Topographic** is the flat field sheet described below. The choice is stored in this browser. A link can force it with `?view=simple` or `?view=topo`.
 
@@ -194,7 +197,8 @@ node scripts/validate-hints.mjs
 node scripts/validate-bot-skills.mjs
 node scripts/validate-terrain.mjs
 node scripts/validate-explored.mjs
-node --test scripts/place.test.mjs scripts/skills.test.mjs scripts/terrain.test.mjs scripts/explored.test.mjs scripts/relief.test.mjs
+node scripts/validate-crafting.mjs
+node --test scripts/place.test.mjs scripts/skills.test.mjs scripts/terrain.test.mjs scripts/explored.test.mjs scripts/relief.test.mjs scripts/crafting.test.mjs
 ```
 
 The same checks run in GitHub Actions.
@@ -316,6 +320,27 @@ A skill is `verified` when the steps have been seen in play, and `draft` while a
 
 The skills page searches the name, description, tags, and body. Filters and sort are kept in the query string. `skills.html#<id>` opens that skill. The format and the steps for adding a skill are in `bot-skills/README.md`.
 
+## Item calculator
+
+`calculator.html` adds up crafted items. Set a quantity for each item. Zero leaves it out. The page shows three results:
+
+1. Direct materials, one step down, summed across the quantities.
+2. Raw materials, with every recipe expanded until only raw materials remain. Each raw material lists the worlds in `locations`.
+3. A credit estimate: the sell value of the crafted items, the value of selling those raw materials, and the difference. A profit means crafting and selling returns more than selling the raw materials. A loss means the raw materials are worth more. Zero breaks even.
+
+`sell` is a number of credits, or `null` when the price was not reported. The page shows `?` for null and leaves that price out of the totals. It does not invent a number. `notes` and `source` on each entry say where the figure came from. Glass uses 1 Wood, and that wood amount is marked assumed in its notes.
+
+Bulk is recorded only where it was reported. Hyperlite is 3 bulk per unit. A backpack holds 300 bulk. Other bulk values stay `null`, and the page skips them.
+
+To add a material or a recipe, edit `data/crafting.json` only. `kind` is `raw`, `crafted`, or `reference`. A reference entry is a recorded figure, such as bulk, and is not a recipe. `locations` is a list of worlds and can grow. A crafted item needs a `recipe` of `{ "id", "qty" }` pairs. Keep `sell` null until a price is actually known.
+
+```sh
+node scripts/validate-crafting.mjs
+node --test scripts/crafting.test.mjs
+```
+
+A quantity can also be shared in the query string, for example `calculator.html?thruster=1&control-board=2`.
+
 ## GitHub Pages
 
 `.github/workflows/pages.yml` deploys the repository on each push to `main`. GitHub still needs one setting, once, from a repository admin:
@@ -339,7 +364,7 @@ If the push to `main` happened before that source was selected, open the **Actio
 7. For a bot playbook that was actually learned, add a skill under `bot-skills/` as described in `bot-skills/README.md`.
 8. When the day changes what is known about a world, write that under the matching heading in `worlds/`. Do not put a guess in a section to make it look finished.
 9. When outpost crates change, update the status table in `outpost/eden-outpost.md`.
-10. Run `node scripts/validate-locations.mjs`, `node scripts/validate-hints.mjs`, `node scripts/validate-bot-skills.mjs`, `node scripts/validate-terrain.mjs`, `node scripts/validate-explored.mjs`, and `node --test scripts/place.test.mjs scripts/skills.test.mjs scripts/terrain.test.mjs scripts/explored.test.mjs scripts/relief.test.mjs`.
+10. Run `node scripts/validate-locations.mjs`, `node scripts/validate-hints.mjs`, `node scripts/validate-bot-skills.mjs`, `node scripts/validate-terrain.mjs`, `node scripts/validate-explored.mjs`, `node scripts/validate-crafting.mjs`, and `node --test scripts/place.test.mjs scripts/skills.test.mjs scripts/terrain.test.mjs scripts/explored.test.mjs scripts/relief.test.mjs scripts/crafting.test.mjs`.
 11. Commit with a [Conventional Commit](https://www.conventionalcommits.org/) message, for example `docs: log 2026-11-12 eden survey`.
 
 The bot appends. The owner can edit any file the bot touched.
