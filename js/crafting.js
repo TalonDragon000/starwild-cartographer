@@ -218,6 +218,22 @@ export function craftedItems(catalog) {
   return catalog.items.filter((item) => item.kind === "crafted");
 }
 
+export function upsertQuantity(entries, id, qty) {
+  const amount = parseQuantity(qty);
+  if (amount == null || amount < 1) {
+    throw new Error(`Quantity for ${id} must be a whole number from 1 to ${MAX_QTY}`);
+  }
+  const next = entries.map((entry) => ({ id: entry.id, qty: entry.qty }));
+  const existing = next.find((entry) => entry.id === id);
+  if (!existing) {
+    next.push({ id, qty: amount });
+    return { entries: next, capped: false };
+  }
+  const sum = existing.qty + amount;
+  existing.qty = sum > MAX_QTY ? MAX_QTY : sum;
+  return { entries: next, capped: sum > MAX_QTY };
+}
+
 export function parseQuantity(value) {
   if (typeof value === "number") {
     if (!Number.isInteger(value) || value < 0 || value > MAX_QTY) return null;

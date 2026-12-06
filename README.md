@@ -322,7 +322,7 @@ The skills page searches the name, description, tags, and body. Filters and sort
 
 ## Item calculator
 
-`calculator.html` adds up crafted items. Set a quantity for each item. Zero leaves it out. The page shows three results:
+`calculator.html` adds up crafted items. Choose an item and a quantity, then add it to My list. Adding an item that is already listed increases its quantity. Remove a row to leave it out. The page shows three results for that list:
 
 1. Direct materials, one step down, summed across the quantities.
 2. Raw materials, with every recipe expanded until only raw materials remain. Each raw material lists the worlds in `locations`.

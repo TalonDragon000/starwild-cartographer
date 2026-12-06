@@ -4,10 +4,12 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  MAX_QTY,
   calculate,
   catalogErrors,
   loadCatalog,
   parseQuantity,
+  upsertQuantity,
 } from "../js/crafting.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -233,6 +235,23 @@ test("recorded bulk is 3 for Hyperlite and 300 for a backpack, and other bulk st
   assert.equal(bulked.pricing.crafted.amount, 10);
   assert.equal(bulked.pricing.raw.amount, 2);
   assert.equal(bulked.pricing.difference.amount, 8);
+});
+
+test("adding an item already listed increases its quantity", () => {
+  const start = [{ id: "thruster", qty: 1 }];
+  const again = upsertQuantity(start, "thruster", 1);
+  assert.equal(start[0].qty, 1);
+  assert.deepEqual(again.entries, [{ id: "thruster", qty: 2 }]);
+  assert.equal(again.capped, false);
+  const withBoards = upsertQuantity(again.entries, "control-board", "2");
+  assert.deepEqual(withBoards.entries, [
+    { id: "thruster", qty: 2 },
+    { id: "control-board", qty: 2 },
+  ]);
+  const capped = upsertQuantity([{ id: "seal", qty: MAX_QTY - 1 }], "seal", 5);
+  assert.equal(capped.entries[0].qty, MAX_QTY);
+  assert.equal(capped.capped, true);
+  assert.throws(() => upsertQuantity([], "seal", 0), /whole number/);
 });
 
 test("quantities are whole numbers, and a zero quantity is left out", () => {

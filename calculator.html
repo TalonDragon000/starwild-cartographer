@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="css/calculator.css">
 </head>
 <body>
-  <a class="skip-link" href="#results">Skip to results</a>
+  <a class="skip-link" href="#list-section">Skip to my list</a>
   <header class="site-header">
     <nav class="site-nav" aria-label="Site">
       <a href="index.html">Map</a>
@@ -22,116 +22,118 @@
     </nav>
     <p class="eyebrow">Starwild</p>
     <h1>Item Calculator</h1>
-    <p class="lede">Add up crafted items. The page lists the ingredients one step down, the raw materials those recipes break into, where each raw material is found, and a credit estimate. Figures live in <code>data/crafting.json</code>. A price that was not reported stays <abbr title="unknown">?</abbr> and is left out of the totals.</p>
+    <p class="lede">Add crafted items to a list. The page totals their ingredients, the raw materials, and a credit estimate. Figures live in <code>data/crafting.json</code>. An unreported price stays <abbr title="unknown">?</abbr>.</p>
   </header>
-  <main>
+  <main class="calc-page">
     <noscript>
       <p class="error">The calculator needs JavaScript to load <code>data/crafting.json</code>.</p>
     </noscript>
     <p id="load-error" class="error" role="alert" hidden></p>
-    <div class="workspace">
-      <section class="panel" aria-labelledby="pick-heading">
-        <h2 id="pick-heading">Crafted items</h2>
-        <p id="picker-help" class="hint">Set a whole-number quantity. Zero leaves an item out. Use the buttons or type a number.</p>
-        <form id="picker" aria-describedby="picker-help">
-          <ul id="item-fields" class="craft-list"></ul>
-          <button type="button" id="clear">Clear quantities</button>
-        </form>
-        <p id="summary" class="status" role="status" aria-live="polite">Loading recipes.</p>
-      </section>
-      <div class="calc-results" id="results" tabindex="-1" aria-live="off">
-        <p id="calc-empty" class="calc-empty">Set a quantity to see materials and prices.</p>
-        <div id="report" hidden>
-          <div id="assumption" class="banner banner-assumed" role="note" hidden></div>
-          <section aria-labelledby="direct-heading">
-            <h2 id="direct-heading">Direct materials</h2>
-            <p class="hint">Ingredients one step down, summed for the quantities above.</p>
-            <div class="table-scroll" tabindex="0" aria-label="Direct materials, scrolls sideways">
-              <table>
-                <caption>Ingredients one step down</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Ingredient</th>
-                    <th scope="col">Quantity</th>
-                    <th scope="col">Sell each</th>
-                    <th scope="col">Line value</th>
-                  </tr>
-                </thead>
-                <tbody id="direct-body"></tbody>
-              </table>
-            </div>
-          </section>
-          <section aria-labelledby="raw-heading">
-            <h2 id="raw-heading">Raw materials</h2>
-            <p class="hint">Every recipe expanded until only raw materials remain. Worlds are the places recorded for that material.</p>
-            <div class="table-scroll" tabindex="0" aria-label="Raw materials, scrolls sideways">
-              <table>
-                <caption>Raw materials for the selected items</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Material</th>
-                    <th scope="col">Quantity</th>
-                    <th scope="col">Found on</th>
-                    <th scope="col">Sell each</th>
-                    <th scope="col">Line value</th>
-                  </tr>
-                </thead>
-                <tbody id="raw-body"></tbody>
-              </table>
-            </div>
-          </section>
-          <section aria-labelledby="price-heading">
-            <h2 id="price-heading">Pricing estimate</h2>
-            <p class="hint">Sell the crafted items, or sell the raw materials. The difference is the profit or loss of crafting. Unknown prices are left out.</p>
-            <dl class="price-grid">
-              <div>
-                <dt>Crafted sell</dt>
-                <dd id="price-crafted" class="price-figure">?</dd>
-              </div>
-              <div>
-                <dt>Raw materials</dt>
-                <dd id="price-raw" class="price-figure">?</dd>
-              </div>
-              <div>
-                <dt>Crafting difference</dt>
-                <dd id="price-difference" class="price-figure">?</dd>
-              </div>
-            </dl>
-            <ul id="price-notes" class="price-notes"></ul>
-            <div class="table-scroll" tabindex="0" aria-label="Price by item, scrolls sideways">
-              <table>
-                <caption>Credits for each selected item</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Item</th>
-                    <th scope="col">Quantity</th>
-                    <th scope="col">Sell each</th>
-                    <th scope="col">Line sell</th>
-                    <th scope="col">Raw value</th>
-                    <th scope="col">Difference</th>
-                  </tr>
-                </thead>
-                <tbody id="price-body"></tbody>
-              </table>
-            </div>
-          </section>
-          <section aria-labelledby="bulk-heading">
-            <h2 id="bulk-heading">Bulk</h2>
-            <p id="bulk-total" class="price-figure">?</p>
-            <p id="bulk-note" class="hint"></p>
-            <h3>Recorded bulk</h3>
-            <ul id="bulk-list" class="bulk-list"></ul>
-          </section>
-          <details class="source-block">
-            <summary>Sources and notes</summary>
-            <ul id="source-list"></ul>
-          </details>
+    <section class="panel" aria-labelledby="add-heading">
+      <h2 id="add-heading">Add an item</h2>
+      <form id="adder" novalidate>
+        <div class="add-row">
+          <div class="field">
+            <label for="item">Item</label>
+            <select id="item" name="item">
+              <option value="">Choose an item</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="add-qty">Quantity</label>
+            <input id="add-qty" name="qty" type="number" inputmode="numeric" min="1" max="1000000" step="1" value="1" autocomplete="off">
+          </div>
+          <button type="submit" id="add">Add</button>
         </div>
-      </div>
+        <p id="add-error" class="qty-error" role="alert" hidden></p>
+      </form>
+    </section>
+    <section id="list-section" class="panel" aria-labelledby="list-heading" tabindex="-1">
+      <h2 id="list-heading">My list</h2>
+      <ul id="my-list" class="my-list"></ul>
+      <p id="summary" class="status" role="status" aria-live="polite">Loading recipes.</p>
+    </section>
+    <div id="results" hidden>
+      <section aria-labelledby="direct-heading">
+        <h2 id="direct-heading">Direct materials</h2>
+        <div class="table-scroll" tabindex="0" aria-label="Direct materials, scrolls sideways">
+          <table>
+            <caption>Ingredients one step down</caption>
+            <thead>
+              <tr>
+                <th scope="col">Ingredient</th>
+                <th scope="col">Quantity</th>
+              </tr>
+            </thead>
+            <tbody id="direct-body"></tbody>
+          </table>
+        </div>
+      </section>
+      <section aria-labelledby="raw-heading">
+        <h2 id="raw-heading">Raw materials</h2>
+        <div class="table-scroll" tabindex="0" aria-label="Raw materials, scrolls sideways">
+          <table>
+            <caption>Raw materials and where they are found</caption>
+            <thead>
+              <tr>
+                <th scope="col">Material</th>
+                <th scope="col">Quantity</th>
+                <th scope="col">Found on</th>
+              </tr>
+            </thead>
+            <tbody id="raw-body"></tbody>
+          </table>
+        </div>
+      </section>
+      <section aria-labelledby="price-heading">
+        <h2 id="price-heading">Pricing estimate</h2>
+        <dl class="price-grid">
+          <div>
+            <dt>Crafted sell</dt>
+            <dd id="price-crafted" class="price-figure">?</dd>
+          </div>
+          <div>
+            <dt>Raw materials</dt>
+            <dd id="price-raw" class="price-figure">?</dd>
+          </div>
+          <div>
+            <dt>Crafting difference</dt>
+            <dd id="price-difference" class="price-figure">?</dd>
+          </div>
+        </dl>
+        <p id="price-note" class="hint" hidden></p>
+      </section>
+      <details class="source-block">
+        <summary>Notes and sources</summary>
+        <div id="detail-assumptions" hidden></div>
+        <h3>Credits for each item</h3>
+        <div class="table-scroll detail-scroll" tabindex="0" aria-label="Price by item, scrolls sideways">
+          <table>
+            <caption>Credits for each item in the list</caption>
+            <thead>
+              <tr>
+                <th scope="col">Item</th>
+                <th scope="col">Quantity</th>
+                <th scope="col">Sell each</th>
+                <th scope="col">Line sell</th>
+                <th scope="col">Raw value</th>
+                <th scope="col">Difference</th>
+              </tr>
+            </thead>
+            <tbody id="price-body"></tbody>
+          </table>
+        </div>
+        <h3>Bulk</h3>
+        <p id="bulk-total" class="price-figure">?</p>
+        <p id="bulk-note" class="hint"></p>
+        <ul id="bulk-list" class="bulk-list"></ul>
+        <h3>Sources</h3>
+        <ul id="source-list"></ul>
+      </details>
     </div>
   </main>
   <footer class="site-footer">
-    <p>Recipes, sell prices, and gathering worlds are in <code>data/crafting.json</code>. <code>sell</code> is a number of credits, or null when the price was not reported. The page shows ? for null and leaves that price out of the totals. Glass lists 1 Wood, and that wood amount is assumed. Bulk is recorded for Hyperlite (3 per unit) and a backpack (300). Other bulk values stay null.</p>
+    <p>Recipes, sell prices, and gathering worlds are in <code>data/crafting.json</code>. A null sell price was not reported. The page shows ? and leaves that price out of the totals. Glass lists 1 Wood, and that amount is assumed.</p>
   </footer>
   <script type="module" src="js/calculator.js"></script>
 </body>

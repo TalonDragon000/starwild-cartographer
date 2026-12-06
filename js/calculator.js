@@ -4,35 +4,42 @@ import {
   craftedItems,
   loadCatalog,
   parseQuantity,
+  upsertQuantity,
 } from "./crafting.js";
 
-const form = document.querySelector("#picker");
-const itemFields = document.querySelector("#item-fields");
+const form = document.querySelector("#adder");
+const itemSelect = document.querySelector("#item");
+const addQty = document.querySelector("#add-qty");
+const addError = document.querySelector("#add-error");
+const listEl = document.querySelector("#my-list");
 const summary = document.querySelector("#summary");
 const loadError = document.querySelector("#load-error");
-const emptyState = document.querySelector("#calc-empty");
-const report = document.querySelector("#report");
-const assumption = document.querySelector("#assumption");
+const results = document.querySelector("#results");
 const directBody = document.querySelector("#direct-body");
 const rawBody = document.querySelector("#raw-body");
 const priceCrafted = document.querySelector("#price-crafted");
 const priceRaw = document.querySelector("#price-raw");
 const priceDifference = document.querySelector("#price-difference");
-const priceNotes = document.querySelector("#price-notes");
+const priceNote = document.querySelector("#price-note");
+const assumptions = document.querySelector("#detail-assumptions");
 const priceBody = document.querySelector("#price-body");
 const bulkTotal = document.querySelector("#bulk-total");
 const bulkNote = document.querySelector("#bulk-note");
 const bulkList = document.querySelector("#bulk-list");
 const sourceList = document.querySelector("#source-list");
 
-const inputs = new Map();
-const lastGood = new Map();
 const countFormat = new Intl.NumberFormat("en-US");
 
 let catalog = null;
+let list = [];
 
-form.addEventListener("submit", (event) => event.preventDefault());
-document.querySelector("#clear").addEventListener("click", clearQuantities);
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  addFromForm();
+});
+addQty.addEventListener("wheel", (event) => {
+  if (document.activeElement === addQty) event.preventDefault();
+}, { passive: false });
 
 main();
 
@@ -41,9 +48,9 @@ async function main() {
     const response = await fetch("data/crafting.json");
     if (!response.ok) throw new Error(`data/crafting.json returned ${response.status}`);
     catalog = loadCatalog(await response.json());
-    buildPicker();
-    applyUrl();
-    render();
+    fillSelect();
+    list = listFromUrl();
+    render({ rebuildList: true });
   } catch (error) {
     showError("The crafting list could not be loaded. Check data/crafting.json.");
     summary.textContent = "The calculator did not load.";
@@ -51,181 +58,156 @@ async function main() {
   }
 }
 
-function buildPicker() {
+function fillSelect() {
   for (const item of craftedItems(catalog)) {
-    itemFields.append(craftRow(item));
-    lastGood.set(item.id, 0);
+    const option = document.createElement("option");
+    option.value = item.id;
+    option.textContent = item.tier == null ? item.name : `${item.name}, tier ${item.tier}`;
+    itemSelect.append(option);
   }
 }
 
-function craftRow(item) {
-  const row = document.createElement("li");
-  row.className = "craft-row";
-  row.dataset.tier = item.tier == null ? "" : String(item.tier);
-
-  const info = document.createElement("div");
-  info.className = "craft-info";
-  const title = document.createElement("h3");
-  title.id = `item-${item.id}`;
-  title.textContent = item.name;
-  const meta = document.createElement("p");
-  meta.className = "hint";
-  meta.textContent = itemMeta(item);
-  info.append(title, meta);
-  if (item.assumed) {
-    const note = document.createElement("p");
-    note.className = "assumed-note";
-    note.textContent = item.notes;
-    info.append(note);
+function listFromUrl() {
+  const params = new URLSearchParams(location.search);
+  const entries = [];
+  for (const [id, value] of params) {
+    if (!craftedItems(catalog).some((item) => item.id === id)) continue;
+    const qty = parseQuantity(value);
+    if (qty == null || qty < 1) continue;
+    const updated = upsertQuantity(entries, id, qty);
+    entries.splice(0, entries.length, ...updated.entries);
   }
+  return entries;
+}
 
-  const control = document.createElement("div");
-  control.className = "qty-control";
+function addFromForm() {
+  clearAddError();
+  const id = itemSelect.value;
+  const qty = parseQuantity(addQty.value.trim());
+  if (!id) {
+    itemSelect.setAttribute("aria-invalid", "true");
+    showAddError("Choose an item.");
+    itemSelect.focus();
+    return;
+  }
+  if (qty == null || qty < 1) {
+    addQty.setAttribute("aria-invalid", "true");
+    showAddError(`Enter a whole number from 1 to ${countFormat.format(MAX_QTY)}.`);
+    addQty.focus();
+    return;
+  }
+  const updated = upsertQuantity(list, id, qty);
+  list = updated.entries;
+  addQty.value = "1";
+  render({ rebuildList: true });
+  if (updated.capped) {
+    const item = catalog.byId.get(id);
+    showAddError(`${item.name} stops at ${countFormat.format(MAX_QTY)}.`);
+  }
+}
+
+function paintList() {
+  clear(listEl);
+  for (const entry of list) {
+    const item = catalog.byId.get(entry.id);
+    listEl.append(listRow(item, entry.qty));
+  }
+}
+
+function listRow(item, qty) {
+  const row = document.createElement("li");
+  row.className = "list-row";
+
+  const name = document.createElement("p");
+  name.className = "list-name";
+  name.id = `list-name-${item.id}`;
+  name.textContent = item.name;
+
+  const qtyWrap = document.createElement("div");
+  qtyWrap.className = "list-qty";
   const label = document.createElement("label");
-  label.htmlFor = `qty-${item.id}`;
+  label.htmlFor = `list-qty-${item.id}`;
   const hiddenName = document.createElement("span");
   hiddenName.className = "visually-hidden";
   hiddenName.textContent = `${item.name} `;
   label.append(hiddenName, document.createTextNode("Quantity"));
-
-  const minus = document.createElement("button");
-  minus.type = "button";
-  minus.textContent = "−";
-  minus.setAttribute("aria-label", `Decrease ${item.name} quantity`);
-  minus.addEventListener("click", () => step(item.id, -1));
-
   const input = document.createElement("input");
-  input.id = `qty-${item.id}`;
-  input.name = item.id;
+  input.id = `list-qty-${item.id}`;
   input.type = "number";
   input.inputMode = "numeric";
-  input.min = "0";
+  input.min = "1";
   input.max = String(MAX_QTY);
   input.step = "1";
-  input.value = "0";
+  input.value = String(qty);
   input.autocomplete = "off";
-  input.setAttribute("aria-describedby", `qty-error-${item.id} item-${item.id}`);
-  input.addEventListener("input", render);
-  input.addEventListener("blur", () => commitQuantity(item.id));
+  input.setAttribute("aria-describedby", `list-error-${item.id}`);
+  input.addEventListener("input", () => onListQty(item.id, input));
+  input.addEventListener("blur", () => commitListQty(item.id, input));
   input.addEventListener("wheel", (event) => {
     if (document.activeElement === input) event.preventDefault();
   }, { passive: false });
+  qtyWrap.append(label, input);
 
-  const plus = document.createElement("button");
-  plus.type = "button";
-  plus.textContent = "+";
-  plus.setAttribute("aria-label", `Increase ${item.name} quantity`);
-  plus.addEventListener("click", () => step(item.id, 1));
-
-  control.append(label, minus, input, plus);
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.textContent = "Remove";
+  remove.setAttribute("aria-label", `Remove ${item.name}`);
+  remove.addEventListener("click", () => removeItem(item.id));
 
   const error = document.createElement("p");
-  error.id = `qty-error-${item.id}`;
+  error.id = `list-error-${item.id}`;
   error.className = "qty-error";
   error.hidden = true;
-  error.textContent = `Enter a whole number from 0 to ${countFormat.format(MAX_QTY)}.`;
 
-  row.append(info, control, error);
-  inputs.set(item.id, input);
+  row.append(name, qtyWrap, remove, error);
   return row;
 }
 
-function itemMeta(item) {
-  const recipe = (item.recipe ?? [])
-    .map((ingredient) => {
-      const next = catalog.byId.get(ingredient.id);
-      return `${countFormat.format(ingredient.qty)} ${next ? next.name : ingredient.id}`;
-    })
-    .join(" + ");
-  const tier = item.tier == null ? "" : `Tier ${item.tier} · `;
-  const sell = item.sell == null ? "sell ?" : `sells ${countFormat.format(item.sell)} ${catalog.credits}`;
-  return `${tier}${recipe} · ${sell}`;
-}
-
-function applyUrl() {
-  const params = new URLSearchParams(location.search);
-  for (const [id, input] of inputs) {
-    if (!params.has(id)) continue;
-    const parsed = parseQuantity(params.get(id));
-    if (parsed == null) continue;
-    input.value = String(parsed);
-    lastGood.set(id, parsed);
+function onListQty(id, input) {
+  const error = document.getElementById(`list-error-${id}`);
+  const qty = parseQuantity(input.value.trim());
+  if (qty == null || qty < 1) {
+    input.setAttribute("aria-invalid", "true");
+    error.hidden = false;
+    error.textContent = `Enter a whole number from 1 to ${countFormat.format(MAX_QTY)}.`;
+    return;
   }
-}
-
-function clearQuantities() {
-  for (const [id, input] of inputs) {
-    input.value = "0";
-    input.removeAttribute("aria-invalid");
-    document.getElementById(`qty-error-${id}`).hidden = true;
-    lastGood.set(id, 0);
-  }
-  render();
-  const first = inputs.values().next().value;
-  if (first) first.focus();
-}
-
-function step(id, delta) {
-  const input = inputs.get(id);
-  const parsed = parseQuantity(input.value.trim());
-  const base = parsed == null ? (lastGood.get(id) ?? 0) : parsed;
-  const next = Math.min(MAX_QTY, Math.max(0, base + delta));
-  input.value = String(next);
   input.removeAttribute("aria-invalid");
-  document.getElementById(`qty-error-${id}`).hidden = true;
-  lastGood.set(id, next);
-  render();
+  error.hidden = true;
+  const entry = list.find((item) => item.id === id);
+  if (!entry || entry.qty === qty) return;
+  entry.qty = qty;
+  render({ rebuildList: false });
 }
 
-function commitQuantity(id) {
-  const input = inputs.get(id);
-  if (input.value.trim() !== "") return;
-  input.value = "0";
+function commitListQty(id, input) {
+  const qty = parseQuantity(input.value.trim());
+  if (qty != null && qty >= 1) return;
+  const entry = list.find((item) => item.id === id);
+  input.value = String(entry ? entry.qty : 1);
   input.removeAttribute("aria-invalid");
-  document.getElementById(`qty-error-${id}`).hidden = true;
-  lastGood.set(id, 0);
-  render();
+  const error = document.getElementById(`list-error-${id}`);
+  if (error) error.hidden = true;
 }
 
-function currentQuantities() {
-  const quantities = new Map();
-  for (const [id, input] of inputs) {
-    const raw = input.value.trim();
-    const error = document.getElementById(`qty-error-${id}`);
-    if (raw === "") {
-      input.removeAttribute("aria-invalid");
-      error.hidden = true;
-      lastGood.set(id, 0);
-      quantities.set(id, 0);
-      continue;
-    }
-    const parsed = parseQuantity(raw);
-    if (parsed == null) {
-      input.setAttribute("aria-invalid", "true");
-      error.hidden = false;
-      quantities.set(id, lastGood.get(id) ?? 0);
-      continue;
-    }
-    input.removeAttribute("aria-invalid");
-    error.hidden = true;
-    lastGood.set(id, parsed);
-    quantities.set(id, parsed);
-  }
-  return quantities;
+function removeItem(id) {
+  const index = list.findIndex((entry) => entry.id === id);
+  if (index < 0) return;
+  list.splice(index, 1);
+  render({ rebuildList: true });
+  const buttons = listEl.querySelectorAll("button");
+  const next = buttons[index] || buttons[index - 1] || itemSelect;
+  next.focus();
 }
 
-function render() {
+function render({ rebuildList }) {
   if (!catalog) return;
-  const quantities = currentQuantities();
-  writeUrl(quantities);
-  const selections = craftedItems(catalog).map((item) => ({
-    id: item.id,
-    qty: quantities.get(item.id) ?? 0,
-  }));
+  if (rebuildList) paintList();
+  writeUrl();
 
   let quote;
   try {
-    quote = calculate(catalog, selections);
+    quote = calculate(catalog, list);
   } catch (error) {
     showError("The totals could not be calculated.");
     console.error(error);
@@ -234,27 +216,27 @@ function render() {
 
   clearPageError();
   summary.textContent = summaryText(quote);
+  summary.classList.toggle("calc-empty", quote.empty);
+  summary.classList.toggle("visually-hidden", !quote.empty);
   if (quote.empty) {
-    emptyState.hidden = false;
-    report.hidden = true;
+    results.hidden = true;
     return;
   }
 
-  emptyState.hidden = true;
-  report.hidden = false;
-  fillAssumptions(quote);
+  results.hidden = false;
   fillTable(directBody, quote.direct, directCells);
   fillTable(rawBody, quote.raw, rawCells);
   fillPricing(quote);
+  fillAssumptions(quote);
+  fillItemPrices(quote);
   fillBulk(quote);
   fillSources(quote);
 }
 
-function writeUrl(quantities) {
+function writeUrl() {
   const params = new URLSearchParams();
-  for (const item of craftedItems(catalog)) {
-    const qty = quantities.get(item.id) ?? 0;
-    if (qty > 0) params.set(item.id, String(qty));
+  for (const entry of list) {
+    if (entry.qty > 0) params.set(entry.id, String(entry.qty));
   }
   const query = params.toString();
   const next = query ? `${location.pathname}?${query}` : location.pathname;
@@ -263,7 +245,7 @@ function writeUrl(quantities) {
 }
 
 function summaryText(quote) {
-  if (quote.empty) return "Set a quantity to see materials and prices.";
+  if (quote.empty) return "Your list is empty. Choose an item and a quantity, then add it.";
   const items = quote.lines
     .map((line) => `${countFormat.format(line.qty)} × ${line.name}`)
     .join(", ");
@@ -276,81 +258,76 @@ function summaryText(quote) {
   let difference;
   if (quote.pricing.difference.amount == null) difference = "Difference unknown.";
   else if (quote.pricing.difference.amount === 0) {
-    difference = quote.pricing.difference.scope === "partial"
-      ? "Priced items break even."
-      : "Breaks even.";
+    difference = quote.pricing.difference.scope === "partial" ? "Priced items break even." : "Breaks even.";
   } else if (quote.pricing.difference.amount > 0) {
     difference = `${money(quote.pricing.difference.amount)} profit.`;
   } else {
     difference = `${money(Math.abs(quote.pricing.difference.amount))} loss.`;
   }
-  const assumed = quote.assumptions.length
-    ? ` ${joinNames(quote.assumptions)} uses an assumed figure.`
-    : "";
+  const assumed = quote.assumptions.length ? ` ${joinNames(quote.assumptions)} uses an assumed figure.` : "";
   return `${items}. ${raw} ${crafted} ${difference}${assumed}`;
 }
 
-function fillAssumptions(quote) {
-  clear(assumption);
-  if (quote.assumptions.length === 0) {
-    assumption.hidden = true;
-    return;
-  }
-  assumption.hidden = false;
-  const title = document.createElement("p");
-  title.className = "assumption-title";
-  title.textContent = quote.assumptions.length === 1 ? "Assumed figure" : "Assumed figures";
-  const list = document.createElement("ul");
-  for (const item of quote.assumptions) {
-    const li = document.createElement("li");
-    li.textContent = `${item.name}: ${item.notes}`;
-    list.append(li);
-  }
-  assumption.append(title, list);
-}
-
-function fillTable(body, rows, cellsFor) {
-  clear(body);
-  for (const row of rows) {
-    const tr = document.createElement("tr");
-    for (const value of cellsFor(row)) tr.append(value);
-    body.append(tr);
-  }
-}
-
 function directCells(row) {
-  return [
-    nameCell(row),
-    numCell(row.qty, "Quantity"),
-    moneyCell(row.sell, "Sell each"),
-    moneyCell(row.lineSell, "Line value"),
-  ];
+  return [nameCell(row), numCell(row.qty, "Quantity")];
 }
 
 function rawCells(row) {
   const found = row.locations.length ? row.locations.join(", ") : "Not recorded";
-  return [
-    nameCell(row),
-    numCell(row.qty, "Quantity"),
-    textCell(found, "Found on"),
-    moneyCell(row.sell, "Sell each"),
-    moneyCell(row.lineSell, "Line value"),
-  ];
+  return [nameCell(row), numCell(row.qty, "Quantity"), textCell(found, "Found on")];
 }
 
 function fillPricing(quote) {
   fillMoneyFigure(priceCrafted, quote.pricing.crafted);
   fillMoneyFigure(priceRaw, quote.pricing.raw);
   fillDifference(priceDifference, quote.pricing.difference);
-  clear(priceNotes);
-  const notes = priceNoteText(quote);
-  priceNotes.hidden = notes.length === 0;
-  for (const note of notes) {
-    const li = document.createElement("li");
-    li.textContent = note;
-    priceNotes.append(li);
-  }
+  const note = priceNoteText(quote);
+  priceNote.hidden = note === "";
+  priceNote.textContent = note;
+}
 
+function priceNoteText(quote) {
+  const { crafted, raw, difference } = quote.pricing;
+  const bits = [];
+  if (crafted.excluded.length > 0) {
+    bits.push(
+      `${joinNames(crafted.excluded)} ${are(crafted.excluded)} left out of the crafted sell and the difference because ${crafted.excluded.length === 1 ? "the sell price was not reported" : "the sell prices were not reported"}`,
+    );
+  } else if (difference.scope === "full") {
+    if (difference.amount === 0) bits.push("Crafting and selling returns the same credits as selling the raw materials");
+    else if (difference.amount > 0) bits.push(`Crafting and selling returns ${money(difference.amount)} more than selling the raw materials`);
+    else bits.push(`Selling the raw materials returns ${money(Math.abs(difference.amount))} more than crafting and selling`);
+  } else if (difference.scope === "partial") {
+    bits.push(`The difference counts only priced items. ${joinNames(difference.excluded)} ${are(difference.excluded)} left out`);
+  }
+  if (raw.excluded.length > 0) {
+    bits.push(
+      `${joinNames(raw.excluded)} ${are(raw.excluded)} left out of the raw total because ${raw.excluded.length === 1 ? "the sell price was not reported" : "the sell prices were not reported"}`,
+    );
+  }
+  if (quote.assumptions.length > 0) {
+    bits.push(`${joinNames(quote.assumptions)} uses an assumed figure`);
+  }
+  return bits.length ? `${bits.join(". ")}.` : "";
+}
+
+function fillAssumptions(quote) {
+  clear(assumptions);
+  if (quote.assumptions.length === 0) {
+    assumptions.hidden = true;
+    return;
+  }
+  assumptions.hidden = false;
+  const list = document.createElement("ul");
+  for (const item of quote.assumptions) {
+    const li = document.createElement("li");
+    li.textContent = `${item.name}: ${item.notes}`;
+    list.append(li);
+  }
+  assumptions.append(list);
+}
+
+function fillItemPrices(quote) {
   clear(priceBody);
   for (const line of quote.lines) {
     const tr = document.createElement("tr");
@@ -401,64 +378,22 @@ function fillDifference(node, difference) {
   node.classList.add("price-loss");
 }
 
-function priceNoteText(quote) {
-  const notes = [];
-  const { crafted, raw, difference } = quote.pricing;
-  if (crafted.excluded.length > 0) {
-    notes.push(
-      `${joinNames(crafted.excluded)} ${are(crafted.excluded)} left out of the crafted sell because ${crafted.excluded.length === 1 ? "the sell price was not reported" : "the sell prices were not reported"}.`,
-    );
-  }
-  if (raw.excluded.length > 0) {
-    notes.push(
-      `${joinNames(raw.excluded)} ${are(raw.excluded)} left out of the raw total because ${raw.excluded.length === 1 ? "the sell price was not reported" : "the sell prices were not reported"}.`,
-    );
-  }
-  if (difference.scope === "full") {
-    if (difference.amount === 0) {
-      notes.push("Crafting and selling returns the same credits as selling the raw materials.");
-    } else if (difference.amount > 0) {
-      notes.push(`Crafting and selling returns ${money(difference.amount)} more than selling the raw materials.`);
-    } else {
-      notes.push(`Selling the raw materials returns ${money(Math.abs(difference.amount))} more than crafting and selling.`);
-    }
-  } else if (difference.scope === "partial") {
-    const priced = quote.lines.filter((line) => line.difference != null);
-    const bits = priced.map((line) => {
-      if (line.difference === 0) return `${line.name} breaks even`;
-      if (line.difference > 0) return `${line.name} profits ${money(line.difference)}`;
-      return `${line.name} loses ${money(Math.abs(line.difference))}`;
-    });
-    notes.push(
-      `The difference counts only ${bits.join("; ")}. ${joinNames(difference.excluded)} ${are(difference.excluded)} left out. Raw materials for left-out items stay in the raw total.`,
-    );
-  } else if (quote.lines.length > 0) {
-    notes.push("The crafting difference is unknown because no selected item has both a sell price and known raw prices.");
-  }
-  return notes;
-}
-
 function fillBulk(quote) {
   clear(bulkTotal);
   bulkTotal.classList.remove("price-unknown");
   const selected = quote.bulk.selected;
   if (selected.complete && selected.amount != null) {
     bulkTotal.textContent = `${countFormat.format(selected.amount)} bulk`;
+    bulkNote.textContent = quote.bulk.backpackBulk == null
+      ? "Every listed item has a recorded bulk."
+      : `Every listed item has a recorded bulk. A backpack holds ${countFormat.format(quote.bulk.backpackBulk)} bulk.`;
   } else {
     bulkTotal.append(unknownNode());
     bulkTotal.classList.add("price-unknown");
+    bulkNote.textContent = selected.excluded.length > 0
+      ? `${joinNames(selected.excluded)} ${are(selected.excluded)} left out because bulk was not reported, so the bulk total is unknown.`
+      : "Bulk for the listed items was not reported.";
   }
-
-  if (selected.complete && selected.amount != null) {
-    bulkNote.textContent = quote.bulk.backpackBulk == null
-      ? "Every selected item has a recorded bulk."
-      : `Every selected item has a recorded bulk. A backpack holds ${countFormat.format(quote.bulk.backpackBulk)} bulk.`;
-  } else if (selected.excluded.length > 0) {
-    bulkNote.textContent = `${joinNames(selected.excluded)} ${are(selected.excluded)} left out because bulk was not reported, so the bulk total is unknown.`;
-  } else {
-    bulkNote.textContent = "Bulk for the selected items was not reported.";
-  }
-
   clear(bulkList);
   for (const item of quote.bulk.known) {
     const li = document.createElement("li");
@@ -475,6 +410,15 @@ function fillSources(quote) {
     name.textContent = item.name;
     li.append(name, document.createTextNode(` — ${item.notes} Source: ${item.source}`));
     sourceList.append(li);
+  }
+}
+
+function fillTable(body, rows, cellsFor) {
+  clear(body);
+  for (const row of rows) {
+    const tr = document.createElement("tr");
+    for (const value of cellsFor(row)) tr.append(value);
+    body.append(tr);
   }
 }
 
@@ -561,6 +505,18 @@ function are(items) {
 
 function clear(node) {
   while (node.firstChild) node.removeChild(node.firstChild);
+}
+
+function showAddError(message) {
+  addError.hidden = false;
+  addError.textContent = message;
+}
+
+function clearAddError() {
+  addError.hidden = true;
+  addError.textContent = "";
+  itemSelect.removeAttribute("aria-invalid");
+  addQty.removeAttribute("aria-invalid");
 }
 
 function showError(message) {
